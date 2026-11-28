@@ -5641,7 +5641,6 @@ async def cmd_all(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         wait_msg = await update.message.reply_text("⏳ Mohon menunggu...")
         
         # Poll for result up to 10 seconds
-        import asyncio, json
         for _ in range(10):
             await asyncio.sleep(1)
             req_row = await db.get_userbot_request(conn, req_id)
@@ -5655,8 +5654,7 @@ async def cmd_all(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             elif req_row and req_row["status"] == "ERROR":
                 break
     except Exception as e:
-        import logging
-        logging.getLogger(__name__).error(f"Userbot request failed: {e}")
+        log.error(f"Userbot request failed: {e}")
         pass
             
     # Fallback to group_seen_users if userbot fails
@@ -5668,7 +5666,7 @@ async def cmd_all(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     try:
         if wait_msg:
             await wait_msg.delete()
-    except:
+    except Exception:
         pass
     ids = [tid for tid in all_ids if tid != actor]
     if not ids:
@@ -5757,8 +5755,6 @@ async def cmd_all(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await _execute_mention_batch(update, context, ids, custom_body)
 
 async def _execute_mention_batch(update: Update, context: ContextTypes.DEFAULT_TYPE, ids: list[int], custom_body: str) -> None:
-    import html
-    import random
     custom_body_html = html.escape(custom_body)
 
     batch_size = 7
@@ -6437,7 +6433,6 @@ async def cmd_kick(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             return
 
         target = valid_targets[0]
-        import asyncio
         async def _check_member(c_id: int):
             try:
                 m = await context.bot.get_chat_member(chat_id=c_id, user_id=target["id"])
