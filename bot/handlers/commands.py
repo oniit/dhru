@@ -1050,6 +1050,7 @@ def help_for_role(role: str, profile: dict | None = None) -> str:
             "/maba — Pendaftaran Mahasiswa Baru\n"
         )
     if role in (ROLE_STUDENT, ROLE_BEM, ROLE_PURNA):
+        ai_line = "/ai [pertanyaan] — Tanya jawab AI (/ai_reset untuk reset topik)\n" if role in (ROLE_STUDENT, ROLE_BEM) else ""
         lines.append(
             "<b>Shishya & Akademik</b>\n/hadir — Presensi ke sesi yang dibuka\n"
             "/tugas — Menu & Dashboard Tugas\n"
@@ -1057,6 +1058,7 @@ def help_for_role(role: str, profile: dict | None = None) -> str:
             "/foto — Ganti pas foto KTS\n"
             "/transkrip — Transkrip Nilai Akademik\n"
             "/ijazah — Ijazah Kelulusan Resmi\n"
+            f"{ai_line}"
         )
     if role in (ROLE_OWNER, ROLE_ADMIN, ROLE_INTERNAL):
         staff_lines = [
@@ -1065,6 +1067,7 @@ def help_for_role(role: str, profile: dict | None = None) -> str:
             "/kartu — Kartu Pegawai",
             "/foto — Ganti pas foto Pegawai",
             "/kontrak — Kontrak Kerja",
+            "/ai [pertanyaan] — Tanya jawab AI (/ai_reset untuk reset topik)",
         ]
         if not can_approve_profile(role, prof) and is_pfp_division_profile(prof):
             staff_lines.append("<code>/post_keep</code> — Posting manual KEEP ke poster & bersihkan")

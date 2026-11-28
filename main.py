@@ -59,6 +59,13 @@ async def post_init(application: Application) -> None:
 
 
 async def post_shutdown(application: Application) -> None:
+    from bot.handlers.ai import close_ai_client
+
+    try:
+        await close_ai_client()
+    except Exception as e:
+        log.warning("Gagal menutup AI HTTP client: %s", e)
+
     conn = application.bot_data.get("conn")
     if conn:
         await conn.close()

@@ -128,6 +128,26 @@ CHARYARTHI_GFORM_LINK = os.environ.get("CHARYARTHI_GFORM_LINK", "https://s.id/Dh
 _charyarthi_open = os.environ.get("CHARYARTHI_OPREC_OPEN", "1").strip().lower()
 CHARYARTHI_OPREC_OPEN = _charyarthi_open in ("1", "true", "yes")
 
+# Gemini Public AI (/ai) Configuration
+def _parse_pos_int_env(name: str, default: int, minimum: int = 0) -> int:
+    raw = os.environ.get(name, "").strip().split("#", 1)[0].strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
+
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip().split("#", 1)[0].strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip().split("#", 1)[0].strip() or "gemini-2.5-flash"
+GEMINI_SYSTEM_PROMPT = os.environ.get(
+    "GEMINI_SYSTEM_PROMPT",
+    "Kamu adalah asisten AI yang ramah, membantu, akurat, dan menjawab pertanyaan dengan ringkas serta jelas dalam bahasa Indonesia.",
+).strip()
+GEMINI_MAX_TOKENS = _parse_pos_int_env("GEMINI_MAX_TOKENS", 1200, minimum=64)
+AI_HISTORY_TURNS = _parse_pos_int_env("AI_HISTORY_TURNS", 6, minimum=0)
+AI_COOLDOWN_SEC = _parse_pos_int_env("AI_COOLDOWN_SEC", 5, minimum=0)
+
 
 def get_charyarthi_divisions() -> list[tuple[str, str]]:
     # Hanya Nayaka (pimpinan tertinggi: Rektor, Warek, Sekretaris) dan penugasan khusus yang dikecualikan dari pendaftaran calon staf

@@ -86,6 +86,8 @@ Dokumen ini merangkum perintah yang dapat dipanggil (_command_) oleh pengguna da
 
 ## Ekstra
 - `/kartu` & `/foto` — Menghasilkan gambar kartu ID (KTS/KIC) otomatis berdasarkan peran pengguna, dan mengatur pas foto kartu.
+- `/ai <pertanyaan>` — Bertanya ke asisten AI Gemini secara langsung (terbuka untuk semua pengguna di **grup**; di **PM** khusus **Shishya, Internal, Admin, dan Owner**; mendukung *reply* ke pesan tertentu sebagai konteks).
+- `/ai_reset` — Menghapus riwayat topik percakapan `/ai` Anda di chat saat ini.
 - `/kontrak` — Manajemen kontrak kerja staf internal:
   - `/kontrak saya` — Meninjau draf (staf baru) atau melihat kontrak kerja aktif staf.
   - `/kontrak ttd` — Mengunggah foto tanda tangan digital baru.

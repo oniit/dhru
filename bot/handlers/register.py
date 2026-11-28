@@ -9,7 +9,7 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 
 from bot.database import Database
 
-from . import attendance, commands, kartu, kontrak, messages, triggers, broadcast, tugas, menfess, games, manosraya, graduation, pfp
+from . import ai, attendance, commands, kartu, kontrak, messages, triggers, broadcast, tugas, menfess, games, manosraya, graduation, pfp
 
 
 
@@ -20,6 +20,8 @@ def register_all(application: Application, db: Database) -> None:
     application.add_handler(CommandHandler(["cancel", "batal"], commands.cmd_cancel))
     application.add_handler(CommandHandler("help", commands.cmd_help))
     application.add_handler(CommandHandler(["help_owner", "ownerhelp"], commands.cmd_help_owner))
+    application.add_handler(CommandHandler("ai", ai.cmd_ai))
+    application.add_handler(CommandHandler("ai_reset", ai.cmd_ai_reset))
     application.add_handler(CommandHandler("profile", commands.cmd_profile))
     application.add_handler(CommandHandler("profile_dtl", commands.cmd_profile_dtl))
     application.add_handler(CommandHandler("profil", commands.cmd_profile))
