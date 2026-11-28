@@ -318,7 +318,7 @@ async def cmd_ai(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     if not await _is_ai_allowed(update, context):
         await update.message.reply_text(
-            "Fitur <code>/ai</code> di chat pribadi khusus untuk <b>Shishya, Internal, Admin, dan Owner</b>.\n"
+            "Fitur <code>/ai</code> di chat pribadi khusus untuk <b>Shishya dan Charya</b>.\n"
             "Anda tetap dapat menggunakan <code>/ai</code> di dalam grup.",
             parse_mode="HTML",
         )
@@ -405,7 +405,7 @@ async def cmd_ai_reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
     if not await _is_ai_allowed(update, context):
         await update.message.reply_text(
-            "Fitur <code>/ai_reset</code> di chat pribadi khusus untuk <b>Shishya, Internal, Admin, dan Owner</b>.",
+            "Fitur <code>/ai_reset</code> di chat pribadi khusus untuk <b>Shishya dan Charya.</b>.",
             parse_mode="HTML",
         )
         return
