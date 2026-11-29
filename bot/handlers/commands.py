@@ -1183,6 +1183,7 @@ async def cmd_help_owner(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         "• <code>/pindah_data [lama] [baru]</code> — Migrasi total akun (profil, role, saldo, riwayat).",
         "• <code>/admin_data [id/username]</code> — Ubah paksa profil pengguna tanpa persetujuan.",
         "• <code>/kick [@user|ID]</code> & <code>/kicknot &lt;role...&gt;</code> — Moderasi keluarkan anggota dari grup.",
+        "• <code>/grup</code> & <code>/kickbot &lt;chat_id&gt;</code> — Daftar grup aktif bot (+ link) & keluarkan bot dari grup tertentu.",
         "• <code>/chat [id/username] [pesan]</code> — Kirim pesan/media langsung ke PM pengguna via bot.\n",
         "<b>🎫 Kode Akses, Rekrutmen & Promosi</b>",
         "• <code>/gencode</code> — Menu interaktif kode registrasi & Warkat Kehormatan (tersedia <code>/gencode [jml]</code> & <code>/gencode_warkat [jml]</code>).",
@@ -7959,6 +7960,364 @@ async def cmd_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"❌ Gagal mengirim pesan: {html.escape(str(e))}",
             parse_mode="HTML",
         )
+
+
+_BOT_GROUPS_PAGE_SIZE = 8
+
+
+def _is_chat_gone_error(exc: Exception) -> bool:
+    if isinstance(exc, Forbidden):
+        return True
+    msg = str(exc).lower()
+    return any(
+        tok in msg
+        for tok in (
+            "chat not found",
+            "bot was kicked",
+            "bot is not a member",
+            "not a member of the",
+            "group chat was deactivated",
+        )
+    )
+
+
+async def _fetch_group_info_and_link(
+    bot, db, conn, chat_id: int, cached_title: str
+) -> dict:
+    fallback_title = cached_title or "Tanpa Nama"
+    try:
+        chat = await bot.get_chat(chat_id)
+    except Exception as e:
+        if _is_chat_gone_error(e):
+            try:
+                await db.upsert_bot_chat(
+                    conn=conn,
+                    chat_id=chat_id,
+                    chat_type="supergroup",
+                    title=fallback_title,
+                    is_active=False,
+                )
+            except Exception:
+                pass
+            return {
+                "chat_id": chat_id,
+                "title": fallback_title,
+                "link": None,
+                "link_note": "Bot sudah keluar / tidak ditemukan (dinonaktifkan dari daftar)",
+                "still_active": False,
+            }
+        return {
+            "chat_id": chat_id,
+            "title": fallback_title,
+            "link": None,
+            "link_note": "Gagal mengambil info/link grup",
+            "still_active": True,
+        }
+
+    title = getattr(chat, "title", None) or fallback_title
+    chat_type = getattr(chat, "type", None) or "supergroup"
+    if chat_type in ("group", "supergroup") and getattr(chat, "title", None) and chat.title != cached_title:
+        try:
+            await db.upsert_bot_chat(
+                conn=conn,
+                chat_id=chat_id,
+                chat_type=chat_type,
+                title=title,
+                is_active=True,
+            )
+        except Exception:
+            pass
+
+    username = getattr(chat, "username", None)
+    invite_link = getattr(chat, "invite_link", None)
+    if username:
+        link = f"https://t.me/{username}"
+        link_note = "Publik"
+    elif invite_link:
+        link = invite_link
+        link_note = "Invite"
+    else:
+        link = None
+        try:
+            exported = await bot.export_chat_invite_link(chat_id)
+            if exported:
+                link = exported
+                link_note = "Invite"
+            else:
+                link_note = "Privat (link tidak tersedia)"
+        except Exception:
+            link_note = "Privat (bot bukan admin / tanpa izin invite)"
+
+    return {
+        "chat_id": chat_id,
+        "title": title,
+        "link": link,
+        "link_note": link_note,
+        "still_active": True,
+    }
+
+
+async def _build_bot_groups_view(
+    bot, db, conn, page: int = 0
+) -> tuple[str, InlineKeyboardMarkup | None]:
+    chats = await db.list_active_bot_chats(conn, chat_type="group")
+    chats = sorted(chats, key=lambda item: ((item[1] or "").lower(), item[0]))
+    if not chats:
+        return (
+            "📋 <b>Daftar Grup Bot Aktif</b>\n\n"
+            "ℹ️ Bot saat ini belum terdaftar bergabung di grup mana pun.",
+            None,
+        )
+
+    total = len(chats)
+    total_pages = max(1, (total + _BOT_GROUPS_PAGE_SIZE - 1) // _BOT_GROUPS_PAGE_SIZE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * _BOT_GROUPS_PAGE_SIZE
+    page_items = chats[start : start + _BOT_GROUPS_PAGE_SIZE]
+
+    infos = await asyncio.gather(
+        *[_fetch_group_info_and_link(bot, db, conn, cid, title) for cid, title in page_items]
+    )
+
+    lines = [
+        f"📋 <b>Daftar Grup Bot Aktif</b> (Total: {total} | Hal {page + 1}/{total_pages})\n"
+    ]
+    kb_rows: list[list[InlineKeyboardButton]] = []
+
+    for offset, info in enumerate(infos):
+        num = start + offset + 1
+        title = info["title"]
+        cid = info["chat_id"]
+        lines.append(f"{num}. <b>{html.escape(title)}</b>")
+        lines.append(f"   • ID: <code>{cid}</code>")
+        if info["link"]:
+            safe_link = html.escape(info["link"], quote=True)
+            lines.append(
+                f'   • Link: <a href="{safe_link}">{html.escape(info["link"])}</a> ({html.escape(info["link_note"])})'
+            )
+        else:
+            lines.append(f'   • Link: <i>{html.escape(info["link_note"])}</i>')
+        lines.append("")
+
+        if info["still_active"]:
+            short_name = title if len(title) <= 26 else f"{title[:25]}…"
+            kb_rows.append(
+                [
+                    InlineKeyboardButton(
+                        f"🚪 Keluarkan: {short_name}",
+                        callback_data=f"botgrp:ask:{cid}:{page}",
+                    )
+                ]
+            )
+
+    lines.append(
+        "<i>Gunakan tombol di bawah untuk mengeluarkan bot dari grup tertentu, atau ketik:</i>\n"
+        "<code>/kickbot &lt;chat_id&gt;</code>"
+    )
+
+    if total_pages > 1:
+        nav_row: list[InlineKeyboardButton] = []
+        if page > 0:
+            nav_row.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"botgrp:page:{page - 1}"))
+        nav_row.append(InlineKeyboardButton(f"{page + 1}/{total_pages}", callback_data="botgrp:noop"))
+        if page < total_pages - 1:
+            nav_row.append(InlineKeyboardButton("Next ➡️", callback_data=f"botgrp:page:{page + 1}"))
+        kb_rows.append(nav_row)
+
+    kb_rows.append([InlineKeyboardButton("🔄 Refresh", callback_data=f"botgrp:page:{page}")])
+    return "\n".join(lines), InlineKeyboardMarkup(kb_rows)
+
+
+async def _kick_bot_from_group(
+    bot, db, conn, chat_id: int
+) -> tuple[bool, str]:
+    chat_data = await db.get_bot_chat(conn, chat_id)
+    if chat_data and chat_data["type"] not in ("group", "supergroup"):
+        return False, "❌ Target ID tersebut bukan grup atau supergroup."
+
+    title = (chat_data["title"] if chat_data and chat_data["title"] else None) or str(chat_id)
+    chat_type = (chat_data["type"] if chat_data and chat_data["type"] else None) or "supergroup"
+
+    try:
+        await bot.leave_chat(chat_id)
+        await db.upsert_bot_chat(
+            conn=conn,
+            chat_id=chat_id,
+            chat_type=chat_type,
+            title=title,
+            is_active=False,
+        )
+        return (
+            True,
+            f"✅ Bot berhasil keluar dari grup <b>{html.escape(title)}</b> (<code>{chat_id}</code>).",
+        )
+    except Exception as e:
+        if _is_chat_gone_error(e):
+            await db.upsert_bot_chat(
+                conn=conn,
+                chat_id=chat_id,
+                chat_type=chat_type,
+                title=title,
+                is_active=False,
+            )
+            return (
+                True,
+                f"ℹ️ Bot sudah tidak berada di grup <b>{html.escape(title)}</b> (<code>{chat_id}</code>). Status diperbarui menjadi nonaktif.",
+            )
+        return (
+            False,
+            f"❌ Gagal mengeluarkan bot dari grup <b>{html.escape(title)}</b> (<code>{chat_id}</code>): {html.escape(str(e))}",
+        )
+
+
+async def cmd_bot_groups(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Owner-only: menampilkan daftar grup tempat bot bergabung beserta link & tombol keluar."""
+    if not update.effective_user or not update.message:
+        return
+    if not is_owner(update.effective_user.id):
+        await update.message.reply_text("⛔ Perintah ini khusus Owner.")
+        return
+
+    conn = _conn(context)
+    db = _db(context)
+    text, markup = await _build_bot_groups_view(context.bot, db, conn, page=0)
+    await update.message.reply_text(
+        text,
+        parse_mode="HTML",
+        disable_web_page_preview=True,
+        reply_markup=markup,
+    )
+
+
+async def cmd_kick_bot(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Owner-only: mengeluarkan bot dari grup tertentu berdasarkan chat_id."""
+    if not update.effective_user or not update.message:
+        return
+    if not is_owner(update.effective_user.id):
+        await update.message.reply_text("⛔ Perintah ini khusus Owner.")
+        return
+
+    args = getattr(context, "args", None) or []
+    if not args:
+        await update.message.reply_text(
+            "Gunakan: <code>/kickbot &lt;chat_id&gt;</code>\n"
+            "Cek daftar ID grup aktif melalui <code>/grup</code>.",
+            parse_mode="HTML",
+        )
+        return
+
+    raw_id = args[0].strip()
+    try:
+        target_chat_id = int(raw_id)
+    except ValueError:
+        await update.message.reply_text(
+            "❌ Format <code>chat_id</code> tidak valid. Harus berupa angka negatif grup (contoh: <code>-1001234567890</code>).",
+            parse_mode="HTML",
+        )
+        return
+
+    if target_chat_id >= 0:
+        await update.message.reply_text(
+            "❌ ID grup harus berupa angka negatif (contoh: <code>-1001234567890</code>). Cek daftar ID via <code>/grup</code>.",
+            parse_mode="HTML",
+        )
+        return
+
+    conn = _conn(context)
+    db = _db(context)
+    _, result_text = await _kick_bot_from_group(context.bot, db, conn, target_chat_id)
+    await update.message.reply_text(result_text, parse_mode="HTML")
+
+
+async def cb_bot_groups(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Owner-only callback handler untuk navigasi & kick bot dari grup tertentu."""
+    query = update.callback_query
+    if not query or not query.from_user:
+        return
+    if not is_owner(query.from_user.id):
+        await query.answer("⛔ Khusus Owner.", show_alert=True)
+        return
+
+    data = query.data or ""
+    parts = data.split(":")
+    action = parts[1] if len(parts) > 1 else ""
+
+    if action == "noop":
+        await query.answer()
+        return
+
+    conn = _conn(context)
+    db = _db(context)
+
+    if action == "page":
+        await query.answer()
+        try:
+            page = int(parts[2]) if len(parts) > 2 else 0
+        except ValueError:
+            page = 0
+        text, markup = await _build_bot_groups_view(context.bot, db, conn, page=page)
+        try:
+            await query.edit_message_text(
+                text,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+                reply_markup=markup,
+            )
+        except BadRequest as e:
+            if "message is not modified" not in str(e).lower():
+                raise
+        return
+
+    if action == "ask" and len(parts) >= 4:
+        await query.answer()
+        try:
+            target_cid = int(parts[2])
+            page = int(parts[3])
+        except ValueError:
+            return
+        chat_data = await db.get_bot_chat(conn, target_cid)
+        title = (chat_data["title"] if chat_data and chat_data["title"] else None) or str(target_cid)
+        markup = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton(
+                        "✅ Ya, Keluarkan Bot",
+                        callback_data=f"botgrp:kick:{target_cid}:{page}",
+                    ),
+                    InlineKeyboardButton("❌ Batal", callback_data=f"botgrp:page:{page}"),
+                ]
+            ]
+        )
+        await query.edit_message_text(
+            "⚠️ <b>Konfirmasi Keluarkan Bot</b>\n\n"
+            "Apakah Anda yakin ingin mengeluarkan bot dari grup ini?\n"
+            f"• Nama: <b>{html.escape(title)}</b>\n"
+            f"• ID: <code>{target_cid}</code>",
+            parse_mode="HTML",
+            reply_markup=markup,
+        )
+        return
+
+    if action == "kick" and len(parts) >= 4:
+        await query.answer()
+        try:
+            target_cid = int(parts[2])
+            page = int(parts[3])
+        except ValueError:
+            return
+        _, result_text = await _kick_bot_from_group(context.bot, db, conn, target_cid)
+        markup = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 Kembali ke Daftar Grup", callback_data=f"botgrp:page:{page}")]]
+        )
+        await query.edit_message_text(
+            result_text,
+            parse_mode="HTML",
+            reply_markup=markup,
+        )
+        return
+
+    await query.answer()
+
 
 
 

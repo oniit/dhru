@@ -11,6 +11,7 @@ import logging
 
 log = logging.getLogger(__name__)
 
+from bot import settings
 from bot.settings import (
     PROFILE_FIELDS,
     PETINGGI_GID,
@@ -1011,28 +1012,96 @@ async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     except Exception as e:
         await update.message.reply_text(f"Gagal mengirim balasan: {html.escape(str(e))}")
 
+def _is_chat_member_active(member: ChatMember | None) -> bool:
+    if member is None:
+        return False
+    if member.status in (ChatMember.MEMBER, ChatMember.ADMINISTRATOR):
+        return True
+    if member.status == ChatMember.RESTRICTED:
+        return bool(getattr(member, "is_member", True))
+    return False
+
+
 async def on_my_chat_member(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.my_chat_member:
         return
-    
+
     conn = _conn(context)
     db = _db(context)
-    
+
     chat = update.my_chat_member.chat
-    new_status = update.my_chat_member.new_chat_member.status
-    
-    is_active = new_status in (
-        ChatMember.MEMBER,
-        ChatMember.ADMINISTRATOR,
-        ChatMember.RESTRICTED,
-    )
-    
+    old_member = getattr(update.my_chat_member, "old_chat_member", None)
+    new_member = update.my_chat_member.new_chat_member
+    was_active = _is_chat_member_active(old_member)
+    is_active = _is_chat_member_active(new_member)
+    just_joined = (not was_active) and is_active
+
+    owner_id = int(getattr(settings, "OWNER_ID", 0) or 0)
+    if chat.type in ("group", "supergroup") and just_joined and owner_id != 0:
+        inviter = getattr(update.my_chat_member, "from_user", None)
+        inviter_id = int(inviter.id) if inviter and getattr(inviter, "id", None) else 0
+        if inviter_id != owner_id:
+            chat_title = chat.title or "Tanpa Nama"
+            try:
+                await context.bot.send_message(
+                    chat_id=chat.id,
+                    text="⚠️ Bot ini hanya dapat diundang ke grup oleh Owner. Bot akan keluar otomatis.",
+                )
+            except Exception:
+                pass
+
+            left_ok = False
+            try:
+                await context.bot.leave_chat(chat.id)
+                left_ok = True
+            except Exception as e:
+                log.warning("Gagal keluar otomatis dari grup %s (%s): %s", chat_title, chat.id, e)
+
+            await db.upsert_bot_chat(
+                conn=conn,
+                chat_id=chat.id,
+                chat_type=chat.type,
+                title=chat_title,
+                is_active=False,
+            )
+
+            if inviter:
+                inv_name = html.escape(
+                    getattr(inviter, "full_name", None)
+                    or getattr(inviter, "first_name", None)
+                    or str(inviter_id)
+                )
+                inv_uname = getattr(inviter, "username", None)
+                inviter_label = f"{inv_name} (@{html.escape(inv_uname)})" if inv_uname else inv_name
+            else:
+                inviter_label = "Tidak diketahui"
+
+            status_line = (
+                "Bot berhasil keluar otomatis."
+                if left_ok
+                else "Bot gagal keluar otomatis (cek manual via /grup)."
+            )
+            try:
+                await context.bot.send_message(
+                    chat_id=owner_id,
+                    text=(
+                        "🚫 <b>Undangan Grup Tidak Sah</b>\n"
+                        f"• Grup: <b>{html.escape(chat_title)}</b> (<code>{chat.id}</code>)\n"
+                        f"• Pengundang: {inviter_label} (<code>{inviter_id}</code>)\n"
+                        f"• Status: {status_line}"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception as e:
+                log.warning("Gagal memberi tahu owner soal undangan grup tidak sah (%s): %s", chat.id, e)
+            return
+
     await db.upsert_bot_chat(
         conn=conn,
         chat_id=chat.id,
         chat_type=chat.type,
         title=chat.title or "Tanpa Nama",
-        is_active=is_active
+        is_active=is_active,
     )
 
 async def global_profile_tracker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
