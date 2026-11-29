@@ -439,6 +439,75 @@ class TestBotGroupsFeature(unittest.IsolatedAsyncioTestCase):
             is_active=False,
         )
 
+    async def test_cmd_bot_groups_name_filter_and_clear(self) -> None:
+        db = MagicMock()
+        groups_list = [(-1001, "Grup Umum")] + [
+            (-2000 - i, f"Praveśa Kelompok {i:02d}") for i in range(10)
+        ]
+        db.list_active_bot_chats = AsyncMock(return_value=groups_list)
+        db.upsert_bot_chat = AsyncMock()
+        ctx = _make_ctx(db)
+        ctx.bot.get_chat = AsyncMock(
+            side_effect=lambda cid: MagicMock(
+                title=dict(groups_list)[cid],
+                type="supergroup",
+                username=f"g{abs(cid)}",
+                invite_link=None,
+            )
+        )
+
+        # 1. /grup pravesa matches 10 diacritic groups, skips "Grup Umum"
+        up = _make_cmd_update(99999, "/grup pravesa")
+        sent_msg = MagicMock()
+        sent_msg.chat_id = 99999
+        sent_msg.message_id = 555
+        up.message.reply_text = AsyncMock(return_value=sent_msg)
+        ctx.args = ["pravesa"]
+        with patch.object(settings, "OWNER_ID", 99999):
+            await commands.cmd_bot_groups(up, ctx)
+
+        text_p0 = up.message.reply_text.await_args.args[0]
+        self.assertIn("Filter: <code>pravesa</code>", text_p0)
+        self.assertIn("Cocok: 10 | Hal 1/2", text_p0)
+        self.assertNotIn("Grup Umum", text_p0)
+        # Only 8 get_chat calls for page 0
+        self.assertEqual(ctx.bot.get_chat.await_count, 8)
+        callbacks_p0 = [
+            btn.callback_data
+            for row in up.message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
+            for btn in row
+        ]
+        self.assertIn("botgrp:all", callbacks_p0)
+        self.assertIn("botgrp:page:1", callbacks_p0)
+
+        # 2. Pagination preserves filter for that specific message
+        cb_page1 = _make_cb_update(99999, "botgrp:page:1")
+        cb_page1.callback_query.message = MagicMock(chat_id=99999, message_id=555)
+        with patch.object(settings, "OWNER_ID", 99999):
+            await commands.cb_bot_groups(cb_page1, ctx)
+        text_p1 = cb_page1.callback_query.edit_message_text.await_args.args[0]
+        self.assertIn("Filter: <code>pravesa</code>", text_p1)
+        self.assertIn("Hal 2/2", text_p1)
+        self.assertNotIn("Grup Umum", text_p1)
+
+        # 3. Clicking "Semua Grup" (botgrp:all) clears filter and shows all 11 groups
+        cb_all = _make_cb_update(99999, "botgrp:all")
+        cb_all.callback_query.message = MagicMock(chat_id=99999, message_id=555)
+        with patch.object(settings, "OWNER_ID", 99999):
+            await commands.cb_bot_groups(cb_all, ctx)
+        text_all = cb_all.callback_query.edit_message_text.await_args.args[0]
+        self.assertIn("Total: 11", text_all)
+        self.assertIn("Grup Umum", text_all)
+
+        # 4. Non-matching filter shows helpful empty state + button
+        up_empty = _make_cmd_update(99999, "/grup tidakada123")
+        up_empty.message.reply_text = AsyncMock(return_value=MagicMock(chat_id=99999, message_id=556))
+        ctx.args = ["tidakada123"]
+        with patch.object(settings, "OWNER_ID", 99999):
+            await commands.cmd_bot_groups(up_empty, ctx)
+        empty_text = up_empty.message.reply_text.await_args.args[0]
+        self.assertIn("Tidak ditemukan grup aktif", empty_text)
+
 
 if __name__ == "__main__":
     unittest.main()

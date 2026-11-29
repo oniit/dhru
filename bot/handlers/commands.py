@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 import html
 import json
 import logging
+import unicodedata
 
 log = logging.getLogger(__name__)
 logger = log
@@ -1183,7 +1185,7 @@ async def cmd_help_owner(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         "• <code>/pindah_data [lama] [baru]</code> — Migrasi total akun (profil, role, saldo, riwayat).",
         "• <code>/admin_data [id/username]</code> — Ubah paksa profil pengguna tanpa persetujuan.",
         "• <code>/kick [@user|ID]</code> & <code>/kicknot &lt;role...&gt;</code> — Moderasi keluarkan anggota dari grup.",
-        "• <code>/grup</code> & <code>/kickbot &lt;chat_id&gt;</code> — Daftar grup aktif bot (+ link) & keluarkan bot dari grup tertentu.",
+        "• <code>/grup [nama]</code> & <code>/kickbot &lt;chat_id&gt;</code> — Daftar grup aktif bot (+ filter nama & link) & keluarkan bot dari grup.",
         "• <code>/chat [id/username] [pesan]</code> — Kirim pesan/media langsung ke PM pengguna via bot.\n",
         "<b>🎫 Kode Akses, Rekrutmen & Promosi</b>",
         "• <code>/gencode</code> — Menu interaktif kode registrasi & Warkat Kehormatan (tersedia <code>/gencode [jml]</code> & <code>/gencode_warkat [jml]</code>).",
@@ -7964,6 +7966,59 @@ async def cmd_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 _BOT_GROUPS_PAGE_SIZE = 8
+_BOT_GROUPS_FILTER_BD_KEY = "botgrp_filters"
+_MAX_BOT_GROUPS_FILTERS = 200
+
+
+def _fold_group_query(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text or "")
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+
+
+def _set_bot_groups_filter(
+    context: ContextTypes.DEFAULT_TYPE, chat_id: int, message_id: int, name_filter: str
+) -> None:
+    app = getattr(context, "application", None)
+    bot_data = getattr(app, "bot_data", None)
+    if not isinstance(bot_data, dict):
+        return
+    store = bot_data.setdefault(_BOT_GROUPS_FILTER_BD_KEY, OrderedDict())
+    if not isinstance(store, OrderedDict):
+        store = OrderedDict(store)
+        bot_data[_BOT_GROUPS_FILTER_BD_KEY] = store
+    key = (int(chat_id), int(message_id))
+    clean = (name_filter or "").strip()
+    if clean:
+        store[key] = clean
+        store.move_to_end(key)
+        while len(store) > _MAX_BOT_GROUPS_FILTERS:
+            store.popitem(last=False)
+    else:
+        store.pop(key, None)
+
+
+def _get_bot_groups_filter(
+    context: ContextTypes.DEFAULT_TYPE, chat_id: int, message_id: int
+) -> str:
+    app = getattr(context, "application", None)
+    bot_data = getattr(app, "bot_data", None)
+    if not isinstance(bot_data, dict):
+        return ""
+    store = bot_data.get(_BOT_GROUPS_FILTER_BD_KEY)
+    if isinstance(store, dict):
+        return str(store.get((int(chat_id), int(message_id)), "") or "")
+    return ""
+
+
+def _extract_group_filter_from_update(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> str:
+    args = getattr(context, "args", None) or []
+    if args:
+        return " ".join(str(a) for a in args).strip()
+    raw = (getattr(update.message, "text", None) or "").strip()
+    parts = raw.split(maxsplit=1)
+    return parts[1].strip() if len(parts) > 1 else ""
 
 
 def _is_chat_gone_error(exc: Exception) -> bool:
@@ -8082,11 +8137,29 @@ async def _fetch_group_info_and_link(
 
 
 async def _build_bot_groups_view(
-    bot, db, conn, page: int = 0
+    bot, db, conn, page: int = 0, name_filter: str = ""
 ) -> tuple[str, InlineKeyboardMarkup | None]:
     chats = await db.list_active_bot_chats(conn, chat_type="group")
     chats = sorted(chats, key=lambda item: ((item[1] or "").lower(), item[0]))
+    clean_filter = (name_filter or "").strip()
+    if clean_filter:
+        tokens = [t for t in _fold_group_query(clean_filter).split() if t]
+        if tokens:
+            chats = [
+                (cid, t)
+                for cid, t in chats
+                if all(tok in _fold_group_query(t or "") for tok in tokens)
+            ]
+
     if not chats:
+        if clean_filter:
+            return (
+                f"📋 <b>Daftar Grup Bot Aktif</b> — Filter: <code>{html.escape(clean_filter)}</code>\n\n"
+                "ℹ️ Tidak ditemukan grup aktif yang cocok dengan nama tersebut.",
+                InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("📋 Tampilkan Semua Grup", callback_data="botgrp:all")]]
+                ),
+            )
         return (
             "📋 <b>Daftar Grup Bot Aktif</b>\n\n"
             "ℹ️ Bot saat ini belum terdaftar bergabung di grup mana pun.",
@@ -8103,9 +8176,14 @@ async def _build_bot_groups_view(
         *[_fetch_group_info_and_link(bot, db, conn, cid, title) for cid, title in page_items]
     )
 
-    lines = [
-        f"📋 <b>Daftar Grup Bot Aktif</b> (Total: {total} | Hal {page + 1}/{total_pages})\n"
-    ]
+    if clean_filter:
+        header = (
+            f"📋 <b>Daftar Grup Bot Aktif</b> — Filter: <code>{html.escape(clean_filter)}</code> "
+            f"(Cocok: {total} | Hal {page + 1}/{total_pages})\n"
+        )
+    else:
+        header = f"📋 <b>Daftar Grup Bot Aktif</b> (Total: {total} | Hal {page + 1}/{total_pages})\n"
+    lines = [header]
     kb_rows: list[list[InlineKeyboardButton]] = []
 
     for offset, info in enumerate(infos):
@@ -8148,7 +8226,10 @@ async def _build_bot_groups_view(
             nav_row.append(InlineKeyboardButton("Next ➡️", callback_data=f"botgrp:page:{page + 1}"))
         kb_rows.append(nav_row)
 
-    kb_rows.append([InlineKeyboardButton("🔄 Refresh", callback_data=f"botgrp:page:{page}")])
+    footer_row = [InlineKeyboardButton("🔄 Refresh", callback_data=f"botgrp:page:{page}")]
+    if clean_filter:
+        footer_row.append(InlineKeyboardButton("📋 Semua Grup", callback_data="botgrp:all"))
+    kb_rows.append(footer_row)
     return "\n".join(lines), InlineKeyboardMarkup(kb_rows)
 
 
@@ -8195,7 +8276,7 @@ async def _kick_bot_from_group(
 
 
 async def cmd_bot_groups(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Owner-only: menampilkan daftar grup tempat bot bergabung beserta link & tombol keluar."""
+    """Owner-only: menampilkan daftar grup tempat bot bergabung (+ filter nama opsional) beserta link & tombol keluar."""
     if not update.effective_user or not update.message:
         return
     if not is_owner(update.effective_user.id):
@@ -8204,13 +8285,21 @@ async def cmd_bot_groups(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     conn = _conn(context)
     db = _db(context)
-    text, markup = await _build_bot_groups_view(context.bot, db, conn, page=0)
-    await update.message.reply_text(
+    name_filter = _extract_group_filter_from_update(update, context)
+    text, markup = await _build_bot_groups_view(
+        context.bot, db, conn, page=0, name_filter=name_filter
+    )
+    sent_msg = await update.message.reply_text(
         text,
         parse_mode="HTML",
         disable_web_page_preview=True,
         reply_markup=markup,
     )
+    if name_filter and sent_msg is not None:
+        s_cid = getattr(sent_msg, "chat_id", None) or getattr(getattr(sent_msg, "chat", None), "id", None)
+        s_mid = getattr(sent_msg, "message_id", None)
+        if isinstance(s_cid, int) and isinstance(s_mid, int):
+            _set_bot_groups_filter(context, s_cid, s_mid, name_filter)
 
 
 async def cmd_kick_bot(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -8272,6 +8361,27 @@ async def cb_bot_groups(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     conn = _conn(context)
     db = _db(context)
+    q_msg = getattr(query, "message", None)
+    q_cid = getattr(q_msg, "chat_id", None) or getattr(getattr(q_msg, "chat", None), "id", None)
+    q_mid = getattr(q_msg, "message_id", None)
+    has_msg_ref = isinstance(q_cid, int) and isinstance(q_mid, int)
+
+    if action == "all":
+        await query.answer()
+        if has_msg_ref:
+            _set_bot_groups_filter(context, q_cid, q_mid, "")
+        text, markup = await _build_bot_groups_view(context.bot, db, conn, page=0, name_filter="")
+        try:
+            await query.edit_message_text(
+                text,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+                reply_markup=markup,
+            )
+        except BadRequest as e:
+            if "message is not modified" not in str(e).lower():
+                raise
+        return
 
     if action == "page":
         await query.answer()
@@ -8279,7 +8389,10 @@ async def cb_bot_groups(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             page = int(parts[2]) if len(parts) > 2 else 0
         except ValueError:
             page = 0
-        text, markup = await _build_bot_groups_view(context.bot, db, conn, page=page)
+        name_filter = _get_bot_groups_filter(context, q_cid, q_mid) if has_msg_ref else ""
+        text, markup = await _build_bot_groups_view(
+            context.bot, db, conn, page=page, name_filter=name_filter
+        )
         try:
             await query.edit_message_text(
                 text,
