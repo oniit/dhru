@@ -56,6 +56,9 @@ from bot.settings import (
     get_charyarthi_divisions,
     get_division_label,
     resolve_division_id,
+    canonical_choice_id,
+    profile_has_capability,
+    resolve_highest_position_id,
 )
 from bot.timefmt import format_local_time, days_until_next_birthday
 
@@ -95,7 +98,6 @@ from .common import (
     render_charyarthi_quiz_view,
     render_charyarthi_quiz_preview_page,
     get_user_jabatans,
-    is_pfp_division_profile,
     presence_allowed_class_ids,
     render_greeting_message,
     sanitize_telegram_html,
@@ -1069,8 +1071,6 @@ def help_for_role(role: str, profile: dict | None = None) -> str:
             "/kontrak — Kontrak Kerja",
             "/ai [pertanyaan] — Tanya jawab AI (/ai_reset untuk reset topik)",
         ]
-        if not can_approve_profile(role, prof) and is_pfp_division_profile(prof):
-            staff_lines.append("<code>/post_keep</code> — Posting manual KEEP ke poster & bersihkan")
         lines.append("\n".join(staff_lines) + "\n")
     if role != ROLE_PUBLIC:
         lines.append(
@@ -2478,11 +2478,15 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             if accepted_div and accepted_div not in cur_jabs:
                 cur_jabs.append(accepted_div)
 
-            await db.set_profile_partial(conn, target_uid, {
+            pos_update = resolve_highest_position_id(cur_jabs)
+            upd = {
                 "position_detail": cur_jabs,
                 "application_status": "ACCEPTED",
                 "accepted_division": accepted_div,
-            })
+            }
+            if pos_update:
+                upd["position"] = pos_update
+            await db.set_profile_partial(conn, target_uid, upd)
             await db.set_role(conn, target_uid, ROLE_INTERNAL)
 
             admin_name = q.from_user.first_name or f"@{q.from_user.username}" or "Admin"
@@ -2587,8 +2591,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             u_row = await user_row(conn, db, q.from_user.id)
             if u_row:
                 prof = profile_from_row(u_row)
-                jabs = get_user_jabatans(prof)
-                if "d_hrd" in jabs or "d_umum_sdm" in jabs or u_row["role"] in (ROLE_OWNER, ROLE_ADMIN, ROLE_INTERNAL):
+                if profile_has_capability(prof, "sdm") or u_row["role"] in (ROLE_OWNER, ROLE_ADMIN, ROLE_INTERNAL):
                     is_auth = True
         if not is_auth:
             await q.answer("Hanya Tim SDM, Petinggi, dan Staf Internal yang berhak mengakses.", show_alert=True)
@@ -3383,11 +3386,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             
             update_dict = {field_key: choice_id}
             if field_key == "position_detail":
-                pos_id = None
-                for item in CHOICES.get("position_details", []):
-                    if item.get("id") == choice_id:
-                        pos_id = item.get("position")
-                        break
+                pos_id = resolve_highest_position_id(choice_id)
                 if pos_id:
                     update_dict["position"] = pos_id
             
@@ -3476,7 +3475,12 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 await q.answer("Pilih minimal satu.", show_alert=True)
                 return
             await q.answer()
-            await db.set_profile_partial(conn, tid_target, {field_key: ids_list})
+            adm_upd: dict = {field_key: ids_list}
+            if field_key == "position_detail":
+                pos_id = resolve_highest_position_id(ids_list)
+                if pos_id:
+                    adm_upd["position"] = pos_id
+            await db.set_profile_partial(conn, tid_target, adm_upd)
             await _revalidate_filtered_choice_fields(conn, db, tid_target)
             _multi_clear(context)
             await db.set_onboarding_step(conn, uid, None)
@@ -3947,8 +3951,14 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             await db.set_onboarding_step(conn, uid, None)
             return
 
+        req_multi: dict = {field_key: ids_list}
+        if field_key == "position_detail":
+            pos_id = resolve_highest_position_id(ids_list)
+            if pos_id:
+                req_multi["position"] = pos_id
+
         if step_row and step_row["role"] in ("owner", "admin"):
-            await db.set_profile_partial(conn, uid, {field_key: ids_list})
+            await db.set_profile_partial(conn, uid, req_multi)
             _multi_clear(context)
             await db.set_onboarding_step(conn, uid, None)
             await db.add_audit(conn, uid, "profile_direct_update", field_key)
@@ -3956,7 +3966,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             await q.edit_message_text(f"✅ {lab} disimpan (auto-approved).", reply_markup=None)
             return
 
-        rid = await db.add_profile_request(conn, uid, {field_key: ids_list})
+        rid = await db.add_profile_request(conn, uid, req_multi)
         _multi_clear(context)
         await db.set_onboarding_step(conn, uid, None)
         await db.add_audit(conn, uid, "profile_change_request", f"id={rid}")
@@ -3965,7 +3975,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             reply_markup=None,
         )
         await _notify_moderators_profile(
-            context, db, conn, rid, uid, {field_key: ids_list}
+            context, db, conn, rid, uid, req_multi
         )
         return
 
@@ -3997,11 +4007,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
         update_dict = {field_key: choice_id}
         if field_key == "position_detail":
-            pos_id = None
-            for item in CHOICES.get("position_details", []):
-                if item.get("id") == choice_id:
-                    pos_id = item.get("position")
-                    break
+            pos_id = resolve_highest_position_id(choice_id)
             if pos_id:
                 update_dict["position"] = pos_id
         
@@ -4057,11 +4063,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             req_dict["staff_faculty"] = context.user_data.pop("temp_ec_sfaculty")
 
         if field_key == "position_detail":
-            pos_id = None
-            for item in CHOICES.get("position_details", []):
-                if item.get("id") == choice_id:
-                    pos_id = item.get("position")
-                    break
+            pos_id = resolve_highest_position_id(choice_id)
             if pos_id:
                 req_dict["position"] = pos_id
 
@@ -4790,8 +4792,7 @@ async def cmd_daftar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         for r in all_rows:
             if r["role"] in (ROLE_INTERNAL, ROLE_ADMIN, ROLE_OWNER):
                 p = json.loads(r["profile_json"] or "{}")
-                p_jabs = normalize_multi_choice_value(p.get("position_detail"))
-                if "d_dosen" in p_jabs or "d_guru_besar" in p_jabs:
+                if profile_has_capability(p, "major_classes") or profile_has_capability(p, "general_classes"):
                     push_row(r, p)
     elif kind == "kelompok" and len(parts) > kind_idx + 1:
         g_name_input = parts[kind_idx + 1].lower()
@@ -4832,7 +4833,7 @@ async def cmd_daftar(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             if p.get("major") == mid or p.get("staff_major") == mid:
                 push_row(r, p)
     elif kind == "kelas" and len(parts) > kind_idx + 1:
-        cid = parts[kind_idx + 1].lower()
+        cid = canonical_choice_id("classes", parts[kind_idx + 1].lower())
         title = f"Daftar — Kelas {choice_label('classes', cid)}"
         for r in all_rows:
             p = json.loads(r["profile_json"] or "{}")
@@ -5155,13 +5156,14 @@ async def cmd_setrole(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             or f"{urow['first_name'] or ''} {urow['last_name'] or ''}".strip()
             or (f"@{urow['username']}" if urow["username"] else str(tid))
         )
+        escaped_name = html.escape(str(full_name))
         if role == ROLE_OWNER and tid != OWNER_ID:
-            lines_out.append(f"• {full_name} — tidak bisa dijadikan owner.")
+            lines_out.append(f"• {escaped_name} — tidak bisa dijadikan owner.")
             continue
         await db.set_role(conn, tid, role)
         await db.add_audit(conn, actor, "set_role", f"{tid}->{role}")
         await _revalidate_filtered_choice_fields(conn, db, tid)
-        lines_out.append(f"• {full_name} → {role_display(role)}")
+        lines_out.append(f"• {escaped_name} → {role_display(role)}")
         
         extra_text = ""
         if role == ROLE_MABA:
@@ -5191,8 +5193,8 @@ async def cmd_setrole(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
             if KELOMPOK_GID:
                 try:
-                    name_str = prof.get("full_name", "Tanpa Nama")
-                    uname_str = f"@{urow['username']}" if urow.get("username") else "-"
+                    name_str = html.escape(str(prof.get("full_name", "Tanpa Nama")))
+                    uname_str = f"@{html.escape(str(urow['username']))}" if urow.get("username") else "-"
                     msg_kelompok = (
                         f"📣 <b>Alokasi Kelompok MABA (Jalur Admin)</b>\n\n"
                         f"<b>Nama:</b> <a href=\"tg://user?id={tid}\">{name_str}</a>\n"
@@ -5870,7 +5872,7 @@ async def cmd_agratop(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 or "—"
             )
             total_s = f"{r['total']:,}"
-            lines.append(f"{idx}. {total_s} - {name}")
+            lines.append(f"{idx}. {total_s} - {html.escape(str(name))}")
             
     await _reply_daftar_chunks(update, title, lines)
 
@@ -6023,7 +6025,7 @@ async def cmd_orreset_user(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     query = context.args[0]
     u = await db.get_user_by_username_or_id(conn, query)
     if not u:
-        await update.message.reply_text(f"User {query} tidak ditemukan.")
+        await update.message.reply_text(f"User {html.escape(str(query))} tidak ditemukan.")
         return
         
     uid = int(u["telegram_id"])
@@ -6051,7 +6053,7 @@ async def cmd_orreset_agra(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     query = context.args[0]
     u = await db.get_user_by_username_or_id(conn, query)
     if not u:
-        await update.message.reply_text(f"User {query} tidak ditemukan.")
+        await update.message.reply_text(f"User {html.escape(str(query))} tidak ditemukan.")
         return
         
     uid = int(u["telegram_id"])
@@ -6242,9 +6244,7 @@ async def cmd_kick(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         
     role = u_row["role"]
     prof = profile_from_row(u_row)
-    pos = prof.get("position_detail")
-    
-    is_sekre = "d_sekre" in pos if isinstance(pos, list) else pos == "d_sekre"
+    is_sekre = profile_has_capability(prof, "sekre")
     if not (is_admin_elevated(uid) or is_sekre):
         await update.message.reply_text("⛔ Anda tidak memiliki izin untuk menggunakan perintah ini.")
         return
@@ -6530,8 +6530,7 @@ async def on_kick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     caller_id = query.from_user.id
     caller_row = await user_row(conn, db, caller_id)
     caller_prof = profile_from_row(caller_row) if caller_row else {}
-    pos = caller_prof.get("position_detail")
-    is_sekre = "d_sekre" in pos if isinstance(pos, list) else pos == "d_sekre"
+    is_sekre = profile_has_capability(caller_prof, "sekre")
     if not (is_admin_elevated(caller_id) or is_sekre):
         await query.edit_message_text("⛔ Anda tidak memiliki izin untuk melakukan tindakan ini.")
         return
@@ -6706,8 +6705,11 @@ async def cmd_detail(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         for r in all_rows:
             if r["role"] in (ROLE_INTERNAL, ROLE_ADMIN, ROLE_OWNER):
                 p = json.loads(r["profile_json"] or "{}")
-                p_jabs = normalize_multi_choice_value(p.get("position_detail"))
-                if "d_dosen" in p_jabs or "d_guru_besar" in p_jabs or "d_coach" in p_jabs:
+                if (
+                    profile_has_capability(p, "major_classes")
+                    or profile_has_capability(p, "general_classes")
+                    or profile_has_capability(p, "club_enrolled")
+                ):
                     push_row(r, p)
     else:
         await update.message.reply_text("Format tidak dikenali. Ketik /detail all, shishya, charya, charyarthi, pravesi, atau publik.")
@@ -6960,13 +6962,13 @@ async def cmd_pull(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg = await update.message.reply_text("Sedang menarik pembaruan..." if not is_force else "Sedang melakukan force pull / reset ke origin/main...")
     try:
         output = await _async_to_thread(_exec_git_pull, is_force)
-        await msg.edit_text(f"<pre>{output}</pre>", parse_mode="HTML")
+        await msg.edit_text(f"<pre>{html.escape(str(output))}</pre>", parse_mode="HTML")
     except subprocess.CalledProcessError as e:
         error_output = e.stderr.strip() or e.stdout.strip() or "Terjadi kesalahan yang tidak diketahui."
         tip = "\n\n💡 <i>Tip: Jika riwayat git di server berbeda, ketik <code>/pull force</code> untuk menyelaraskan paksa ke GitHub.</i>" if not is_force else ""
-        await msg.edit_text(f"Gagal melakukan git pull:\n<pre>{error_output}</pre>{tip}", parse_mode="HTML")
+        await msg.edit_text(f"Gagal melakukan git pull:\n<pre>{html.escape(str(error_output))}</pre>{tip}", parse_mode="HTML")
     except Exception as e:
-        await msg.edit_text(f"Terjadi kesalahan sistem:\n<pre>{str(e)}</pre>", parse_mode="HTML")
+        await msg.edit_text(f"Terjadi kesalahan sistem:\n<pre>{html.escape(str(e))}</pre>", parse_mode="HTML")
 
 
 async def cmd_push(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -6985,16 +6987,16 @@ async def cmd_push(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg = await update.message.reply_text("Sedang memeriksa status repositori & melakukan push...")
     try:
         final_output = await _async_to_thread(_exec_git_push, commit_msg)
-        await msg.edit_text(f"✅ <b>Git Push Berhasil:</b>\n<pre>{final_output}</pre>", parse_mode="HTML")
+        await msg.edit_text(f"✅ <b>Git Push Berhasil:</b>\n<pre>{html.escape(str(final_output))}</pre>", parse_mode="HTML")
     except subprocess.CalledProcessError as e:
         import os
         gh_token = os.getenv("GITHUB_TOKEN", "").strip()
         error_output = e.stderr.strip() or e.stdout.strip() or "Terjadi kesalahan yang tidak diketahui."
         if gh_token:
             error_output = error_output.replace(gh_token, "***")
-        await msg.edit_text(f"❌ <b>Gagal melakukan git push:</b>\n<pre>{error_output}</pre>", parse_mode="HTML")
+        await msg.edit_text(f"❌ <b>Gagal melakukan git push:</b>\n<pre>{html.escape(str(error_output))}</pre>", parse_mode="HTML")
     except Exception as e:
-        await msg.edit_text(f"❌ <b>Terjadi kesalahan sistem:</b>\n<pre>{str(e)}</pre>", parse_mode="HTML")
+        await msg.edit_text(f"❌ <b>Terjadi kesalahan sistem:</b>\n<pre>{html.escape(str(e))}</pre>", parse_mode="HTML")
 
 async def build_greeting_help_text(
     conn: aiosqlite.Connection,
@@ -7570,8 +7572,7 @@ async def _can_manage_soal(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     u_row = await user_row(conn, db, uid)
     if u_row:
         prof = profile_from_row(u_row)
-        jabs = get_user_jabatans(prof)
-        if "d_hrd" in jabs or "d_umum_sdm" in jabs or u_row["role"] in (ROLE_OWNER, ROLE_ADMIN, ROLE_INTERNAL):
+        if profile_has_capability(prof, "sdm") or u_row["role"] in (ROLE_OWNER, ROLE_ADMIN, ROLE_INTERNAL):
             return True
     return False
 

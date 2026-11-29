@@ -27,12 +27,18 @@ from bot.settings import (
     PROFILE_FIELDS,
     AGRA_REWARD_LENGKAPI,
     FieldDef,
+    canonical_choice_id,
+    canonical_choice_ids,
     choice_label,
     field_applies_to_role,
+    is_general_class_item,
+    is_maba_class_item,
     multi_choice_labels,
     MABA_GROUP_NAMES,
     CHARYARTHI_OPREC_OPEN,
     get_charyarthi_divisions,
+    profile_has_capability,
+    resolve_highest_position_id,
 )
 
 if TYPE_CHECKING:
@@ -150,7 +156,7 @@ def classes_for_staff_faculty(faculty_id: str) -> list[str]:
         cid = str(item.get("id") or "")
         if not cid:
             continue
-        if cid.startswith("umum_"):
+        if is_general_class_item(item):
             out.append(cid)
             continue
         if item.get("majors") in majors_in:
@@ -161,17 +167,17 @@ def classes_for_staff_faculty(faculty_id: str) -> list[str]:
 def get_user_jabatans(profile: dict | None) -> list[str]:
     if not profile:
         return []
-    jabs = list(normalize_multi_choice_value(profile.get("position_detail")))
+    jabs = list(canonical_choice_ids("position_details", profile.get("position_detail")))
     bem_pos = profile.get("bem_position")
     if bem_pos:
-        for b in normalize_multi_choice_value(bem_pos):
+        for b in canonical_choice_ids("bem_positions", bem_pos):
             if b not in jabs:
                 jabs.append(b)
     return jabs
 
 
 def is_dekan_profile(profile: dict | None) -> bool:
-    return "d_dekan" in get_user_jabatans(profile)
+    return profile_has_capability(profile, "dekan")
 
 
 def dean_faculty_id(profile: dict | None) -> str:
@@ -182,17 +188,17 @@ def student_enrolled_class_ids(profile: dict | None, role: str = "") -> list[str
     """ID seluruh kelas yang diambil mahasiswa (gabungan manual class_enrolled dan otomatis dari major + Kuliah Umum)."""
     if not profile:
         return []
-    out = set(normalize_multi_choice_value(profile.get("class_enrolled")))
+    out = set(canonical_choice_ids("classes", profile.get("class_enrolled")))
     major = str(profile.get("major") or "").strip()
     for item in CHOICES.get("classes", []):
         cid = str(item.get("id") or "").strip()
         if not cid:
             continue
-        if cid == "ospek_maba":
+        if is_maba_class_item(item):
             if role == ROLE_MABA:
                 out.add(cid)
             continue
-        if cid.startswith("umum_"):
+        if is_general_class_item(item):
             if major:
                 out.add(cid)
             continue
@@ -237,33 +243,24 @@ def can_daftar_as_dean(role: str, profile: dict | None) -> bool:
 
 
 def is_lecturer_profile(profile: dict | None) -> bool:
-    jabs = get_user_jabatans(profile)
-    return "d_dosen" in jabs or "d_guru_besar" in jabs or "d_coach" in jabs or "p_panitia_ospek" in jabs
+    return profile_has_capability(profile, "lecturer")
 
 
 def is_acharyata_profile(profile: dict | None) -> bool:
-    if not profile:
-        return False
-    jabs = get_user_jabatans(profile)
-    return "d_pembina" in jabs or "pembina" in jabs or ((profile.get("position") or "").strip() == "pembina")
+    return profile_has_capability(profile, "pembina_bem")
 
 
 def is_pfp_division_profile(profile: dict | None) -> bool:
-    """Mengembalikan True jika profil termasuk Divisi PFP."""
-    if not profile:
-        return False
-    jabatans = {j.lower() for j in get_user_jabatans(profile)}
-    pos = str(profile.get("position") or "").strip().lower()
-    return "d_pfp" in jabatans or "pfp" in jabatans or pos == "pfp"
+    """Divisi PFP sudah dihapus dari struktur aktif; dipertahankan sebagai stub agar impor lama aman."""
+    return False
 
 
 def lecturer_class_ids(profile: dict | None) -> list[str]:
     if not profile:
         return []
-    jabs = get_user_jabatans(profile)
-    ids = []
-    if "d_dosen" in jabs or "d_guru_besar" in jabs:
-        ids.extend(normalize_multi_choice_value(profile.get("teaching_classes")))
+    ids: list[str] = []
+    if profile_has_capability(profile, "major_classes") or profile_has_capability(profile, "general_classes"):
+        ids.extend(canonical_choice_ids("classes", profile.get("teaching_classes")))
         s_major = (profile.get("staff_major") or "").strip()
         if s_major:
             for item in CHOICES.get("classes", []):
@@ -271,10 +268,12 @@ def lecturer_class_ids(profile: dict | None) -> list[str]:
                     cid = str(item.get("id") or "")
                     if cid:
                         ids.append(cid)
-    if "d_coach" in jabs:
-        ids.extend(normalize_multi_choice_value(profile.get("club_enrolled")))
-    if "p_panitia_ospek" in jabs:
-        ids.append("ospek_maba")
+    if profile_has_capability(profile, "club_enrolled"):
+        ids.extend(canonical_choice_ids("clubs", profile.get("club_enrolled")))
+    if profile_has_capability(profile, "ospek"):
+        ospek_cid = next((str(item.get("id") or "") for item in CHOICES.get("classes", []) if is_maba_class_item(item)), "ospek_maba")
+        if ospek_cid:
+            ids.append(ospek_cid)
     return list(dict.fromkeys(ids))
 
 
@@ -282,7 +281,7 @@ def user_in_lecturer_scope(p: dict, class_ids: list[str], role: str = "") -> boo
     if not class_ids:
         return False
     enrolled = set(student_enrolled_class_ids(p, role=role))
-    teaching = set(normalize_multi_choice_value(p.get("teaching_classes")))
+    teaching = set(canonical_choice_ids("classes", p.get("teaching_classes")))
     s_major = (p.get("staff_major") or "").strip()
     if s_major:
         for item in CHOICES.get("classes", []):
@@ -290,8 +289,12 @@ def user_in_lecturer_scope(p: dict, class_ids: list[str], role: str = "") -> boo
                 cid = str(item.get("id") or "")
                 if cid:
                     teaching.add(cid)
-    club_enrolled = set(normalize_multi_choice_value(p.get("club_enrolled")))
-    target_classes = set(class_ids)
+    club_enrolled = set(canonical_choice_ids("clubs", p.get("club_enrolled")))
+    target_classes = (
+        set(class_ids)
+        | {canonical_choice_id("classes", c) for c in class_ids}
+        | {canonical_choice_id("clubs", c) for c in class_ids}
+    )
     return bool((enrolled | teaching | club_enrolled) & target_classes)
 
 
@@ -316,10 +319,10 @@ def presence_allowed_class_ids(role: str, profile: dict | None) -> list[str] | N
         has_access = True
         ids.extend(lec_classes)
         
-    if "d_dekan" in jabatans and dean_faculty_id(p):
+    if is_dekan_profile(p) and dean_faculty_id(p):
         has_access = True
         ids.extend(classes_for_staff_faculty(dean_faculty_id(p)))
-    if "d_sekre" in jabatans:
+    if profile_has_capability(p, "sekre"):
         has_access = True
         ids.extend(["staff_auto", "staff_manual"])
         
@@ -346,8 +349,9 @@ def can_assign_roles(role: str, profile: dict | None) -> bool:
 
 
 def can_approve_profile(role: str, profile: dict | None) -> bool:
-    if role in (ROLE_OWNER, ROLE_ADMIN): return True
-    return "d_umum_sdm" in get_user_jabatans(profile)
+    if role in (ROLE_OWNER, ROLE_ADMIN):
+        return True
+    return profile_has_capability(profile, "sdm")
 
 
 def can_view_sensitive_logs(role: str, profile: dict | None) -> bool:
@@ -355,14 +359,16 @@ def can_view_sensitive_logs(role: str, profile: dict | None) -> bool:
 
 
 def can_report(role: str, profile: dict | None) -> bool:
-    if role in (ROLE_OWNER, ROLE_ADMIN): return True
-    return "d_dekan" in get_user_jabatans(profile)
+    if role in (ROLE_OWNER, ROLE_ADMIN):
+        return True
+    return is_dekan_profile(profile)
 
 
 def can_tag_all(role: str, profile: dict | None) -> bool:
-    if role in (ROLE_OWNER, ROLE_ADMIN, ROLE_INTERNAL, ROLE_BEM): return True
+    if role in (ROLE_OWNER, ROLE_ADMIN, ROLE_INTERNAL, ROLE_BEM):
+        return True
     jabatans = get_user_jabatans(profile)
-    return "d_umum_admin" in jabatans or "d_dekan" in jabatans or "d_dosen" in jabatans or "d_guru_besar" in jabatans or "d_coach" in jabatans
+    return "d_umum_admin" in jabatans or is_dekan_profile(profile) or is_lecturer_profile(profile)
 
 
 def field_label_for_key(field_key: str) -> str:
@@ -435,10 +441,10 @@ def missing_required_fields(profile: dict, role: str) -> list:
             continue
         is_req = f.required
         if f.key == "club_enrolled":
-            if role in ("student", "bem") or "d_coach" in get_user_jabatans(profile):
+            if role in ("student", "bem") or profile_has_capability(profile, "club_enrolled"):
                 is_req = True
         elif f.key == "teaching_classes":
-            if "d_dosen" in get_user_jabatans(profile) or "d_guru_besar" in get_user_jabatans(profile):
+            if profile_has_capability(profile, "major_classes") or profile_has_capability(profile, "general_classes"):
                 is_req = True
         
         if not is_req:
@@ -510,7 +516,7 @@ def format_profile_card(
             elif major:
                 for item in CHOICES.get("classes", []):
                     cid = str(item.get("id") or "").strip()
-                    if not cid or cid.startswith("umum_") or cid == "ospek_maba":
+                    if not cid or is_general_class_item(item) or is_maba_class_item(item):
                         continue
                     if str(item.get("majors") or "").strip() == major:
                         auto.append(cid)
@@ -518,18 +524,8 @@ def format_profile_card(
         if key == "position":
             raw = profile.get("position")
             if not raw:
-                detail_raw = normalize_multi_choice_value(profile.get("position_detail"))
-                positions = []
-                for item in CHOICES.get("position_details", []):
-                    if item.get("id") in detail_raw:
-                        pos = item.get("position")
-                        if pos and pos not in positions:
-                            positions.append(pos)
-                if positions:
-                    pos_order = {item.get("id"): i for i, item in enumerate(CHOICES.get("positions", []))}
-                    highest_pos = min(positions, key=lambda p: pos_order.get(p, 999))
-                    return choice_label("positions", highest_pos)
-                return "—"
+                highest_pos = resolve_highest_position_id(profile.get("position_detail"))
+                return choice_label("positions", highest_pos) if highest_pos else "—"
             return choice_label("positions", raw)
 
         if key == "teaching_classes":

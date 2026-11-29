@@ -1,5 +1,9 @@
-# Pilihan dropdown. `id` disimpan di profil; `label` tampil di bot.
-# Untuk jurusan: isi `faculty` dengan id fakultas agar hanya muncul jika fakultas itu dipilih.
+# Pilihan dropdown & metadata deklaratif.
+# `id`: ID kanonik stabil di DB. Ubah `label` kapan saja tanpa merusak kode/DB.
+# `legacy_ids`: ID lama yang otomatis tetap dikenali (fallback baca/tampil/resolusi).
+# `aliases`: kata kunci pencarian/command (mis. /soal <divisi>) tanpa hardcode Python.
+# `capabilities` & flag (`charyarthi_open`, `is_general`, `is_maba_only`, `hide_in_summary`):
+# mengontrol perilaku sistem langsung dari YAML.
 
 faculties:
   - id: fmipa
@@ -26,10 +30,12 @@ classes:
   - id: umum_kk
     label: Kaidah Kebahasaan
     sks: 2
+    is_general: true
   - id: umum_pd
     label: Pengembangan Diri
     sks: 2
-  
+    is_general: true
+
   # FMIPA - Ilmu Fisika
   - id: fd
     label: Fisika Dasar
@@ -39,16 +45,18 @@ classes:
     label: Matematika Fisika
     majors: if
     sks: 3
-  
+
   # FMIPA - Kimia
   - id: kd
     label: Kimia Dasar
     majors: ik
     sks: 3
-  - id: kdo
-    label: Kimia Dasar Organik
+  - id: kod
+    label: Kimia Organik Dasar
     majors: ik
     sks: 3
+    legacy_ids: [kdo]
+    aliases: [kdo, kimia organik]
 
   # FIB - Musik
   - id: sm
@@ -74,19 +82,20 @@ classes:
   - id: ospek_maba
     label: Penugasan Ospek
     sks: 0
+    is_maba_only: true
 
 positions:
-  # Nayaka
+  # Nayaka (Pimpinan)
   - id: rektor
     label: Adhipati अधिपति
   - id: sekre
     label: Sachiva सचिव
-  - id: warek1
+  - id: kabiro_akademik
     label: Pratinidhi प्रतिनिधि
-  - id: warek2
+    legacy_ids: [warek1]
+  - id: kabiro_umum
     label: Pratinidhi प्रतिनिधि
-  - id: warek3
-    label: Pratinidhi प्रतिनिधि
+    legacy_ids: [warek2]
 
   # Acharya (Biro Akademik)
   - id: dekan
@@ -107,14 +116,9 @@ positions:
     label: Upāchārya उपचर्या
   - id: sarpras
     label: Parichārya परिचर्या
-
-  # Yacharya (Biro Eksternal)
   - id: mpps
     label: Kāryāchārya कार्याचार्य
-  - id: pfp
-    label: Cityāchārya चित्याचार्य
-  - id: pr
-    label: Taryāchārya तर्याचार्य
+    legacy_ids: [karyacharya]
 
   # Legacy fallback
   - id: lainnya
@@ -125,89 +129,120 @@ position_details:
   - id: d_rektor
     label: Rektor
     position: rektor
+    charyarthi_open: false
+    aliases: [rektor, adhipati]
   - id: d_sekre
     label: Sekretaris
     position: sekre
-  - id: d_warek1
-    label: Biro Akademik
-    position: warek1
-  - id: d_warek2
-    label: Biro Umum
-    position: warek2
-  - id: d_warek3
-    label: Biro Eksternal
-    position: warek3
+    charyarthi_open: false
+    capabilities: [sekre]
+    aliases: [sekre, sekretaris, sachiva]
+  - id: d_kabiro_akademik
+    label: Kepala Biro Akademik
+    position: kabiro_akademik
+    charyarthi_open: false
+    legacy_ids: [d_warek1]
+    aliases: [kabiro akademik, biro akademik, warek1, warek 1]
+  - id: d_kabiro_umum
+    label: Kepala Biro Umum
+    position: kabiro_umum
+    charyarthi_open: false
+    legacy_ids: [d_warek2]
+    aliases: [kabiro umum, biro umum, warek2, warek 2]
 
   # Acharya (Biro Akademik)
   - id: d_dekan
     label: Dekan
     position: dekan
+    capabilities: [dekan, staff_faculty]
+    aliases: [dekan, pradhanacharya]
   - id: d_guru_besar
     label: Guru Besar
     position: guru_besar
+    capabilities: [lecturer, general_classes]
+    aliases: [gurubesar, guru besar, pracharya]
   - id: d_dosen
     label: Dosen
     position: dosen
+    capabilities: [lecturer, major_classes]
+    aliases: [dosen, acharya]
   - id: d_coach
     label: Pelatih UKM
     position: coach
+    capabilities: [lecturer, club_enrolled]
+    aliases: [pelatih, coach, pelatih ukm, acharyaka]
   - id: d_pembina
     label: Pembina BEM
     position: pembina
+    capabilities: [pembina_bem]
+    aliases: [pembina, pembina bem, acharyata]
 
   # Pacharya (Biro Umum)
   - id: d_editor
     label: Editorial & Konten
     position: editor
+    aliases: [editor, konten, editorial, silpacharya]
   - id: d_hrd
     label: Pengembangan SDM
     position: hrd
+    legacy_ids: [d_umum_sdm]
+    capabilities: [sdm]
+    aliases: [hrd, sdm, pengembangan sdm, upacharya]
   - id: d_sarpras
     label: Sarana & Prasarana
     position: sarpras
-
-  # Yacharya (Biro Eksternal)
-  - id: d_pr
-    label: Hubungan Masyarakat
-    position: citrayacharya
+    aliases: [sarpras, sarana, sarana prasarana, paricharya]
   - id: d_mpps
     label: MPPS
-    position: karyacharya
-  - id: d_pfp
-    label: PFP
-    position: taryacharya
+    position: mpps
+    aliases: [mpps, eksternal, hubungan eksternal, hubungan_eksternal, karyacharya]
 
   # Fallback & penugasan khusus
   - id: d_eksternal
     label: Pihak Eksternal
-    position: charyartha
+    position: lainnya
+    charyarthi_open: false
+    hide_in_summary: true
   - id: d_lain
     label: Lainnya
     position: lainnya
+    charyarthi_open: false
+    hide_in_summary: true
   - id: p_panitia_ospek
     label: Panitia Ospek
     position: lainnya
-
+    charyarthi_open: false
+    capabilities: [lecturer, ospek]
+    aliases: [panitia ospek, ospek]
 
 bem_positions:
   - id: bem_ketua
     label: Adhyakṣa (अध्यक्ष)
     detail: Ketua BEM
+    aliases: [ketua bem, adhyaksa, presiden]
   - id: bem_wakil
     label: Upādhyakṣa (उपाध्यक्ष)
     detail: Wakil Ketua BEM
+    aliases: [wakil ketua bem, upadhyaksa]
   - id: bem_sekre
     label: Kośādhyakṣa (कोषाध्यक्ष)
     detail: Sekretaris BEM
-  - id: bem_hara_vistara
-    label: Hara Vistara
+    aliases: [sekretaris bem, kosadhyaksa]
+  - id: bem_vistara
+    label: Vistara
     detail: Divisi Media & Kreatif
-  - id: bem_hara_nirmana
-    label: Hara Nirmana
+    legacy_ids: [bem_hara_vistara]
+    aliases: [vistara, hara vistara, pdd]
+  - id: bem_nirmana
+    label: Nirmana
     detail: Divisi Program Kerja
-  - id: bem_hara_samvada
-    label: Hara Samvada
+    legacy_ids: [bem_hara_nirmana]
+    aliases: [nirmana, hara nirmana, acara]
+  - id: bem_samvada
+    label: Samvāda
     detail: Divisi Komunikasi & Relasi
+    legacy_ids: [bem_hara_samvada]
+    aliases: [samvada, hara samvada, humas bem]
 
 clubs:
   - id: um

@@ -958,7 +958,7 @@ def setup_promo_handlers(application) -> None:
     application.add_handler(CommandHandler("story", story_cmd))
     application.add_handler(CommandHandler("promo", promo_cmd))
     application.add_handler(CallbackQueryHandler(unlink_kerja_callback, pattern="^unlink_kerja:"))
-    application.add_handler(CallbackQueryHandler(promo_callback, pattern="^promo_set_"))
+    application.add_handler(CallbackQueryHandler(promo_callback, pattern=r"^promo_(?:set_|cancel$)"))
 
     # Filter only private text messages that match KERJA-XXXXXX
     application.add_handler(

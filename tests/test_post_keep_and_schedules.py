@@ -106,23 +106,23 @@ async def test_is_authorized_pfp_admin():
         db.get_user.return_value = admin_row
         assert await is_authorized_pfp_admin(conn, db, 333) is True
 
-    # 4. DB PFP division staff (position_detail contains d_pfp in profile_json)
+    # 4. DB internal staff (even with legacy d_pfp in profile_json) -> False (Owner & Admin only)
     with patch("bot.handlers.pfp.is_owner", return_value=False), \
          patch("bot.handlers.pfp.is_admin_elevated", return_value=False):
         db.get_user.return_value = {
             "role": "internal",
             "profile_json": '{"position": "pfp", "position_detail": ["d_pfp"]}',
         }
-        assert await is_authorized_pfp_admin(conn, db, 444) is True
+        assert await is_authorized_pfp_admin(conn, db, 444) is False
 
-    # 5. DB PFP division staff with only position_detail=["d_pfp"]
+    # 5. DB internal staff with only position_detail=["d_pfp"] -> False
     with patch("bot.handlers.pfp.is_owner", return_value=False), \
          patch("bot.handlers.pfp.is_admin_elevated", return_value=False):
         db.get_user.return_value = {
             "role": "internal",
             "profile_json": '{"position_detail": ["d_pfp"]}',
         }
-        assert await is_authorized_pfp_admin(conn, db, 445) is True
+        assert await is_authorized_pfp_admin(conn, db, 445) is False
 
     # 6. Non-PFP internal staff (e.g. HRD / Dosen) -> False
     with patch("bot.handlers.pfp.is_owner", return_value=False), \
@@ -745,9 +745,9 @@ async def test_daily_keep_to_post_notifies_owner_on_error():
 
 
 @pytest.mark.asyncio
-async def test_pfp_tutor_and_help_for_pfp_staff():
+async def test_pfp_tutor_and_help_for_admin_only():
     from bot.handlers.commands import help_for_role
-    from bot.database import ROLE_INTERNAL
+    from bot.database import ROLE_ADMIN, ROLE_INTERNAL
 
     update = MagicMock()
     update.effective_user.id = 444555
@@ -755,6 +755,7 @@ async def test_pfp_tutor_and_help_for_pfp_staff():
     context = MagicMock()
     context.args = []
     db = AsyncMock()
+    # Internal staff (even with legacy d_pfp) must NOT see pfp:post button or /post_keep
     db.get_user.return_value = {
         "role": ROLE_INTERNAL,
         "profile_json": '{"position_detail": ["d_pfp"]}',
@@ -767,9 +768,20 @@ async def test_pfp_tutor_and_help_for_pfp_staff():
 
     update.effective_message.reply_text.assert_called_once()
     kwargs = update.effective_message.reply_text.call_args[1]
-    assert kwargs["reply_markup"] is not None
-    btn_callbacks = [b.callback_data for row in kwargs["reply_markup"].inline_keyboard for b in row]
+    assert kwargs["reply_markup"] is None
+    assert "/post_keep" not in help_for_role(ROLE_INTERNAL, {"position_detail": ["d_pfp"]})
+
+    # Admin DOES see pfp:post button in /pfp and /post_keep in /help
+    update.effective_message.reply_text.reset_mock()
+    db.get_user.return_value = {"role": ROLE_ADMIN, "profile_json": "{}"}
+    with patch("bot.handlers.pfp.is_owner", return_value=False), \
+         patch("bot.handlers.pfp.is_admin_elevated", return_value=False):
+        await cmd_pfp(update, context)
+
+    kwargs_adm = update.effective_message.reply_text.call_args[1]
+    assert kwargs_adm["reply_markup"] is not None
+    btn_callbacks = [b.callback_data for row in kwargs_adm["reply_markup"].inline_keyboard for b in row]
     assert "pfp:post" in btn_callbacks
 
-    help_text = help_for_role(ROLE_INTERNAL, {"position_detail": ["d_pfp"]})
+    help_text = help_for_role(ROLE_ADMIN, {})
     assert "/post_keep" in help_text

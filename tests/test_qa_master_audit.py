@@ -215,6 +215,8 @@ def make_mock_context(db, conn, args=None, user_data=None):
 # ============================================================================
 
 class TestReporter:
+    __test__ = False
+
     def __init__(self):
         self.results = []
         self.bugs = []
@@ -1040,12 +1042,7 @@ def test_pfp_and_warkat_subsystems(db, conn):
 # MASTER RUNNER
 # ============================================================================
 
-def run_master_audit():
-    print("==================================================================", flush=True)
-    print("STARTING FULL SYSTEM PRODUCTION QA AUDIT (docs/qa.md Protocol)", flush=True)
-    print("==================================================================", flush=True)
-    t0 = time.time()
-    
+def _setup_inmemory_audit_env():
     raw = sqlite3.connect(":memory:")
     raw.executescript(SCHEMA)
     for alter_sql in [
@@ -1069,6 +1066,41 @@ def run_master_audit():
     async def mock_to_thread(func, *args, **kwargs):
         return func(*args, **kwargs)
     asyncio.to_thread = mock_to_thread
+    return raw, db, conn, orig_to_thread
+
+
+import pytest
+
+
+@pytest.fixture(scope="module")
+def _audit_env():
+    raw, db, conn, orig_to_thread = _setup_inmemory_audit_env()
+    try:
+        yield db, conn
+    finally:
+        import asyncio
+        if orig_to_thread:
+            asyncio.to_thread = orig_to_thread
+        raw.close()
+
+
+@pytest.fixture(scope="module")
+def db(_audit_env):
+    return _audit_env[0]
+
+
+@pytest.fixture(scope="module")
+def conn(_audit_env):
+    return _audit_env[1]
+
+
+def run_master_audit():
+    print("==================================================================", flush=True)
+    print("STARTING FULL SYSTEM PRODUCTION QA AUDIT (docs/qa.md Protocol)", flush=True)
+    print("==================================================================", flush=True)
+    t0 = time.time()
+
+    raw, db, conn, orig_to_thread = _setup_inmemory_audit_env()
 
     try:
         test_system_ddl_and_indexes(db, conn)
@@ -1081,6 +1113,7 @@ def run_master_audit():
         test_security_and_edge_cases(db, conn)
         test_pfp_and_warkat_subsystems(db, conn)
     finally:
+        import asyncio
         if orig_to_thread:
             asyncio.to_thread = orig_to_thread
         raw.close()

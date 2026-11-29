@@ -22,6 +22,12 @@ from bot.settings import (
     AGRA_REWARD_CLASS_HADIR,
     AGRA_REWARD_CLASS_IZIN,
     AGRA_REWARD_STAFF_AUTO,
+    canonical_choice_id,
+    choice_label,
+    find_choice_item,
+    is_general_class_item,
+    is_maba_class_item,
+    profile_has_capability,
 )
 from bot.timefmt import TZ, format_local_time, format_time_only
 
@@ -56,10 +62,10 @@ def _class_label(class_id: str) -> str:
     if class_id == "staff_manual": return "Presensi Charya"
     if class_id == "bem_manual": return "Presensi Yaksa"
     if class_id == "event_bebas": return "Presensi Umum"
-    items = CHOICES.get("classes", []) + CHOICES.get("clubs", [])
-    for item in items:
-        if item.get("id") == class_id:
-            return str(item.get("label", class_id))
+    if find_choice_item("classes", class_id):
+        return choice_label("classes", class_id)
+    if find_choice_item("clubs", class_id):
+        return choice_label("clubs", class_id)
     return class_id
 
 
@@ -70,11 +76,11 @@ def get_automatic_classes(profile: dict, role: str = "") -> list[str]:
         cid = str(item.get("id") or "").strip()
         if not cid:
             continue
-        if cid == "ospek_maba":
+        if is_maba_class_item(item):
             if role == ROLE_MABA:
                 auto.append(cid)
             continue
-        if cid.startswith("umum_"):
+        if is_general_class_item(item):
             if major:
                 auto.append(cid)
             continue
@@ -326,8 +332,8 @@ def _classes_keyboard(allowed_class_ids: list[str] | None = None) -> InlineKeybo
     items = CHOICES.get("classes", []) + CHOICES.get("clubs", [])
     
     for item in items:
-        cid = item.get("id", "")
-        if allowed_set is not None and cid not in allowed_set:
+        cid = str(item.get("id", ""))
+        if allowed_set is not None and cid not in allowed_set and canonical_choice_id("classes", cid) not in allowed_set:
             continue
         lab = str(item.get("label", cid))
         rows.append([InlineKeyboardButton(lab, callback_data=f"o:{cid}"[:64])])
@@ -711,8 +717,8 @@ async def cmd_rekap_hadir(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 if not opener_name:
                     opener_name = s["opener_first_name"] or str(s["opened_by"])
                 lines.append(
-                    f"• <code>{format_local_date(s['opened_at'])} #{s['id']} </code>{_class_label(s['class_id'])} | "
-                    f"<i>{opener_name}</i>"
+                    f"• <code>{format_local_date(s['opened_at'])} #{s['id']} </code>{html.escape(_class_label(s['class_id']))} | "
+                    f"<i>{html.escape(str(opener_name))}</i>"
                 )
             await update.message.reply_text("\n".join(lines)[:4000])
             return
@@ -1014,10 +1020,9 @@ async def cmd_presensi_router(update: Update, context: ContextTypes.DEFAULT_TYPE
             lines.append("<code>/presensi sesi</code> — Sesi aktif" + (" <i>(terfilter)</i>" if allowed_classes is not None else ""))
             lines.append("<code>/presensi rekap</code> — Rekap kehadiran")
             
-            p_jabs = prof.get("position_detail", [])
-            if "d_dosen" in p_jabs or "d_guru_besar" in p_jabs:
+            if profile_has_capability(prof, "major_classes") or profile_has_capability(prof, "general_classes"):
                 lines.append("\n<i>Catatan: pastikan profil kamu sudah lengkap di /lengkapi.</i>")
-            elif "d_dekan" in prof.get("position_detail", []):
+            elif profile_has_capability(prof, "dekan"):
                 lines.append("\n<i>Catatan Dekan: data presensi otomatis terfilter ke fakultas lingkup.</i>")
         else:
             lines.append("<code>/presensi hadir</code> — Presensi ke sesi aktif")

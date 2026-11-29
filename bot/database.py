@@ -36,7 +36,115 @@ def _is_integrity_error(e: Exception) -> bool:
     return False
 
 
-from bot.settings import ADMIN_IDS, CHOICES, OWNER_ID, GENERATION_CODE
+from bot.settings import (
+    ADMIN_IDS,
+    CHOICES,
+    OWNER_ID,
+    GENERATION_CODE,
+    canonical_choice_id,
+    canonical_choice_ids,
+    is_general_class_item,
+    is_maba_class_item,
+    legacy_id_map,
+    resolve_highest_position_id,
+)
+
+CHOICES_MIGRATION_KEY = "choices_migration_2026_v1"
+REMOVED_POSITION_DETAIL_IDS = frozenset({"d_warek3", "d_pr", "d_pfp"})
+REMOVED_POSITION_IDS = frozenset({"warek3", "pr", "pfp", "citrayacharya", "taryacharya"})
+
+
+def normalize_profile_choice_fields(
+    profile: dict | None,
+    *,
+    strip_removed: bool = False,
+) -> tuple[dict, bool]:
+    """Normalisasi ID pilihan lama (`legacy_ids`) & bersihkan jabatan yang dihapus jika diminta."""
+    if not isinstance(profile, dict):
+        return {}, False
+    out = dict(profile)
+    changed = False
+
+    def _norm_multi_or_str(key: str, choices_key: str, *, removed: frozenset[str] = frozenset()) -> None:
+        nonlocal changed
+        if key not in out:
+            return
+        raw = out[key]
+        if isinstance(raw, list):
+            new_list: list[str] = []
+            for item in raw:
+                s = str(item or "").strip()
+                if not s:
+                    continue
+                if strip_removed and s in removed:
+                    continue
+                mapped = canonical_choice_id(choices_key, s)
+                if strip_removed and mapped in removed:
+                    continue
+                if mapped not in new_list:
+                    new_list.append(mapped)
+            if new_list != raw:
+                out[key] = new_list
+                changed = True
+        elif isinstance(raw, str):
+            s = raw.strip()
+            if not s:
+                return
+            if strip_removed and s in removed:
+                out.pop(key, None)
+                changed = True
+                return
+            mapped = canonical_choice_id(choices_key, s)
+            if strip_removed and mapped in removed:
+                out.pop(key, None)
+                changed = True
+                return
+            if mapped != raw:
+                out[key] = mapped
+                changed = True
+
+    _norm_multi_or_str("teaching_classes", "classes")
+    _norm_multi_or_str("class_enrolled", "classes")
+    _norm_multi_or_str("bem_position", "bem_positions")
+
+    old_pd = out.get("position_detail")
+    _norm_multi_or_str("position_detail", "position_details", removed=REMOVED_POSITION_DETAIL_IDS)
+    pd_changed = out.get("position_detail") != old_pd
+
+    for div_key in ("target_division_1", "target_division_2", "target_division_3", "accepted_division"):
+        if div_key in out and out[div_key] is not None:
+            raw_v = str(out[div_key]).strip()
+            if not raw_v:
+                continue
+            if strip_removed and raw_v in REMOVED_POSITION_DETAIL_IDS:
+                out.pop(div_key, None)
+                changed = True
+            else:
+                mapped_v = canonical_choice_id("position_details", raw_v)
+                if mapped_v != out[div_key]:
+                    out[div_key] = mapped_v
+                    changed = True
+
+    if "position" in out and out["position"] is not None:
+        raw_pos = str(out["position"]).strip()
+        if raw_pos:
+            mapped_pos = canonical_choice_id("positions", raw_pos)
+            if mapped_pos == "karyacharya":
+                mapped_pos = "mpps"
+            if strip_removed and (raw_pos in REMOVED_POSITION_IDS or mapped_pos in REMOVED_POSITION_IDS or pd_changed):
+                recomputed = resolve_highest_position_id(out.get("position_detail"))
+                if recomputed:
+                    if out["position"] != recomputed:
+                        out["position"] = recomputed
+                        changed = True
+                elif raw_pos in REMOVED_POSITION_IDS or mapped_pos in REMOVED_POSITION_IDS:
+                    out.pop("position", None)
+                    changed = True
+            elif mapped_pos != out["position"]:
+                out["position"] = mapped_pos
+                changed = True
+
+    return out, changed
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "data" / "bot.db"
@@ -91,26 +199,19 @@ async def _apply_generated_profile_fields(
     role: str,
     profile: dict,
 ) -> dict:
-    out = dict(profile)
-
-    def _normalize_multi_choice(raw) -> list[str]:
-        if isinstance(raw, list):
-            return [str(x) for x in raw if x is not None and str(x).strip()]
-        if isinstance(raw, str) and raw.strip():
-            return [raw.strip()]
-        return []
+    out, _ = normalize_profile_choice_fields(profile, strip_removed=False)
 
     # Calc SKS: kelas otomatis dari jurusan + kelas manual + club/UKM.
     major_id = str(out.get("major") or "").strip()
-    enrolled_class_ids: set[str] = set(_normalize_multi_choice(out.get("class_enrolled")))
+    enrolled_class_ids: set[str] = set(canonical_choice_ids("classes", out.get("class_enrolled")))
     if role in (ROLE_STUDENT, ROLE_BEM):
         for item in CHOICES.get("classes", []):
             cid = str(item.get("id") or "").strip()
             if not cid:
                 continue
-            if cid == "ospek_maba":
+            if is_maba_class_item(item):
                 continue
-            if cid.startswith("umum_"):
+            if is_general_class_item(item):
                 if major_id:
                     enrolled_class_ids.add(cid)
                 continue
@@ -121,10 +222,10 @@ async def _apply_generated_profile_fields(
     sks_total = 0
     for item in CHOICES.get("classes", []):
         cid = str(item.get("id") or "").strip()
-        if cid and cid in enrolled_class_ids:
+        if cid and (cid in enrolled_class_ids or any(str(leg) in enrolled_class_ids for leg in (item.get("legacy_ids") or []))):
             sks_total += int(item.get("sks", 0) or 0)
 
-    enrolled_club_ids = set(_normalize_multi_choice(out.get("club_enrolled")))
+    enrolled_club_ids = set(canonical_choice_ids("clubs", out.get("club_enrolled")))
     for item in CHOICES.get("clubs", []):
         cid = str(item.get("id") or "").strip()
         if cid and cid in enrolled_club_ids:
@@ -719,8 +820,156 @@ class Database:
         except Exception:
             pass
             
+        try:
+            await self.ensure_choices_migrated(conn)
+        except Exception as e:
+            log.warning("Choices DB migration skipped/failed on connect: %s", e)
+
         await conn.commit()
         return conn
+
+    async def ensure_choices_migrated(
+        self,
+        conn: aiosqlite.Connection,
+        *,
+        force: bool = False,
+    ) -> dict[str, int] | None:
+        """Jalankan migrasi ID choices (sekali saja per DB; dicek lewat 1 PK lookup di `bot_settings`)."""
+        if not force:
+            cur = await conn.execute(
+                "SELECT setting_value FROM bot_settings WHERE setting_key = ?",
+                (CHOICES_MIGRATION_KEY,),
+            )
+            row = await cur.fetchone()
+            if row and str(row[0]) == "done":
+                return None
+
+        stats = {
+            "users_updated": 0,
+            "requests_updated": 0,
+            "attendance_sessions_updated": 0,
+            "task_assignments_updated": 0,
+            "charyarthi_questions_updated": 0,
+            "charyarthi_answers_updated": 0,
+            "warkat_codes_updated": 0,
+        }
+        now = time.time()
+
+        # 1. Users profile_json
+        cur_u = await conn.execute("SELECT telegram_id, role, profile_json FROM users")
+        for r in await cur_u.fetchall():
+            uid = int(r[0])
+            role = str(r[1] or ROLE_PUBLIC)
+            raw_json = r[2] or "{}"
+            try:
+                prof = json.loads(raw_json)
+            except Exception:
+                continue
+            new_prof, changed = normalize_profile_choice_fields(prof, strip_removed=True)
+            if changed:
+                new_prof = await _apply_generated_profile_fields(conn, uid, role, new_prof)
+                await conn.execute(
+                    "UPDATE users SET profile_json = ?, updated_at = ? WHERE telegram_id = ?",
+                    (json.dumps(new_prof, ensure_ascii=False), now, uid),
+                )
+                stats["users_updated"] += 1
+
+        # 2. profile_change_requests proposed_json
+        cur_pr = await conn.execute("SELECT id, proposed_json FROM profile_change_requests")
+        for r in await cur_pr.fetchall():
+            rid = int(r[0])
+            try:
+                prop = json.loads(r[1] or "{}")
+            except Exception:
+                continue
+            new_prop, changed = normalize_profile_choice_fields(prop, strip_removed=True)
+            if changed:
+                await conn.execute(
+                    "UPDATE profile_change_requests SET proposed_json = ? WHERE id = ?",
+                    (json.dumps(new_prop, ensure_ascii=False), rid),
+                )
+                stats["requests_updated"] += 1
+
+        # 3. Classes IDs in attendance_sessions & task_assignments
+        class_map = legacy_id_map("classes") or {"kdo": "kod"}
+        for old_id, new_id in class_map.items():
+            c1 = await conn.execute(
+                "UPDATE attendance_sessions SET class_id = ? WHERE class_id = ?",
+                (new_id, old_id),
+            )
+            stats["attendance_sessions_updated"] += self._rowcount(c1)
+            c2 = await conn.execute(
+                "UPDATE task_assignments SET class_id = ? WHERE class_id = ?",
+                (new_id, old_id),
+            )
+            stats["task_assignments_updated"] += self._rowcount(c2)
+
+        # 4. Charyarthi questions & answers (cleanup removed divisions + remap legacy IDs)
+        if REMOVED_POSITION_DETAIL_IDS:
+            placeholders = ",".join("?" for _ in REMOVED_POSITION_DETAIL_IDS)
+            removed_args = tuple(sorted(REMOVED_POSITION_DETAIL_IDS))
+            c_q = await conn.execute(
+                f"DELETE FROM charyarthi_questions WHERE division_id IN ({placeholders})",
+                removed_args,
+            )
+            stats["charyarthi_questions_updated"] += self._rowcount(c_q)
+            c_a = await conn.execute(
+                f"DELETE FROM charyarthi_answers WHERE division_id IN ({placeholders})",
+                removed_args,
+            )
+            stats["charyarthi_answers_updated"] += self._rowcount(c_a)
+
+        div_map = legacy_id_map("position_details")
+        for old_id, new_id in div_map.items():
+            c_qm = await conn.execute(
+                "UPDATE charyarthi_questions SET division_id = ? WHERE division_id = ?",
+                (new_id, old_id),
+            )
+            stats["charyarthi_questions_updated"] += self._rowcount(c_qm)
+            try:
+                c_am = await conn.execute(
+                    "UPDATE charyarthi_answers SET division_id = ? WHERE division_id = ?",
+                    (new_id, old_id),
+                )
+                stats["charyarthi_answers_updated"] += self._rowcount(c_am)
+            except Exception:
+                await conn.execute(
+                    "DELETE FROM charyarthi_answers WHERE division_id = ?",
+                    (old_id,),
+                )
+
+        # 5. warkat_codes
+        for col in ("charya_div_1", "charya_div_2", "charya_div_3"):
+            if REMOVED_POSITION_DETAIL_IDS:
+                placeholders = ",".join("?" for _ in REMOVED_POSITION_DETAIL_IDS)
+                c_w = await conn.execute(
+                    f"UPDATE warkat_codes SET {col} = NULL WHERE {col} IN ({placeholders})",
+                    tuple(sorted(REMOVED_POSITION_DETAIL_IDS)),
+                )
+                stats["warkat_codes_updated"] += self._rowcount(c_w)
+            for old_id, new_id in div_map.items():
+                c_wm = await conn.execute(
+                    f"UPDATE warkat_codes SET {col} = ? WHERE {col} = ?",
+                    (new_id, old_id),
+                )
+                stats["warkat_codes_updated"] += self._rowcount(c_wm)
+
+        if REMOVED_POSITION_DETAIL_IDS:
+            removed_setting_keys = tuple(f"charyarthi_div_{did}" for did in sorted(REMOVED_POSITION_DETAIL_IDS))
+            placeholders = ",".join("?" for _ in removed_setting_keys)
+            c_bs = await conn.execute(
+                f"DELETE FROM bot_settings WHERE setting_key IN ({placeholders})",
+                removed_setting_keys,
+            )
+            stats["bot_settings_cleaned"] = self._rowcount(c_bs)
+
+        await conn.execute(
+            "INSERT OR REPLACE INTO bot_settings (setting_key, setting_value) VALUES (?, ?)",
+            (CHOICES_MIGRATION_KEY, "done"),
+        )
+        await conn.commit()
+        log.info("Choices DB migration completed: %s", stats)
+        return stats
 
     async def _clear_stale_username(
         self,
@@ -2434,34 +2683,25 @@ class Database:
                 if u_maj != major_id:
                     continue
             if class_id:
-                user_classes: set[str] = set()
-                raw = p.get("class_enrolled")
-                if isinstance(raw, list):
-                    user_classes.update(str(x) for x in raw if x is not None and str(x).strip())
-                elif isinstance(raw, str) and raw.strip():
-                    user_classes.add(raw.strip())
-                
+                user_classes: set[str] = set(canonical_choice_ids("classes", p.get("class_enrolled")))
+
                 s_major = str(p.get("major") or "").strip()
                 for item in CHOICES.get("classes", []):
                     cid = str(item.get("id") or "").strip()
                     if not cid:
                         continue
-                    if cid == "ospek_maba":
+                    if is_maba_class_item(item):
                         if role == ROLE_MABA:
                             user_classes.add(cid)
                         continue
-                    if cid.startswith("umum_"):
+                    if is_general_class_item(item):
                         if s_major:
                             user_classes.add(cid)
                         continue
                     if s_major and str(item.get("majors") or "").strip() == s_major:
                         user_classes.add(cid)
-                
-                raw_teach = p.get("teaching_classes")
-                if isinstance(raw_teach, list):
-                    user_classes.update(str(x) for x in raw_teach if x is not None and str(x).strip())
-                elif isinstance(raw_teach, str) and raw_teach.strip():
-                    user_classes.add(raw_teach.strip())
+
+                user_classes.update(canonical_choice_ids("classes", p.get("teaching_classes")))
                 
                 staff_maj = str(p.get("staff_major") or "").strip()
                 if staff_maj:

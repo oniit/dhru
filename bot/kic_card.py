@@ -12,7 +12,14 @@ import threading
 
 from PIL import Image, ImageDraw, ImageFont
 
-from bot.settings import ROOT, choice_label, multi_choice_labels, CHOICES
+from bot.settings import (
+    CHOICES_FINGERPRINT,
+    ROOT,
+    canonical_choice_ids,
+    choice_label,
+    multi_choice_labels,
+    resolve_highest_position_id,
+)
 
 log = logging.getLogger(__name__)
 
@@ -146,11 +153,12 @@ def _normalize_multi_choice(raw) -> list[str]:
 def cache_payload_for_profile(profile: dict, agra: int, role: str) -> dict:
     from bot.handlers.common import lecturer_class_ids
     return {
+        "choices_fp": CHOICES_FINGERPRINT,
         "full_name": (profile.get("full_name") or "").strip(),
         "position": (profile.get("position") or "").strip(),
-        "position_detail": sorted(_normalize_multi_choice(profile.get("position_detail"))),
+        "position_detail": sorted(canonical_choice_ids("position_details", profile.get("position_detail"))),
         "teaching_classes": sorted(lecturer_class_ids(profile)),
-        "club_enrolled": sorted(_normalize_multi_choice(profile.get("club_enrolled"))),
+        "club_enrolled": sorted(canonical_choice_ids("clubs", profile.get("club_enrolled"))),
         "role": role,
         "agra": int(agra),
         "photo_file_id": (profile.get("photo_file_id") or "").strip(),
@@ -257,20 +265,8 @@ def render_kic_png_bytes(
     position_raw = payload.get("position")
 
     if not position_raw:
-        detail_raw = payload.get("position_detail", [])
-        positions = []
-        for item in CHOICES.get("position_details", []):
-            if item.get("id") in detail_raw:
-                pos = item.get("position")
-                if pos and pos not in positions:
-                    positions.append(pos)
-        if positions:
-            pos_order = {item.get("id"): i for i, item in enumerate(CHOICES.get("positions", []))}
-            highest_pos = min(positions, key=lambda p: pos_order.get(p, 999))
-            position_label = choice_label("positions", highest_pos)
-        else:
-            position_label = "—"
-
+        highest_pos = resolve_highest_position_id(payload.get("position_detail"))
+        position_label = choice_label("positions", highest_pos) if highest_pos else "—"
     else:
         position_label = choice_label("positions", position_raw)
 

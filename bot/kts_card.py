@@ -12,7 +12,15 @@ import threading
 
 from PIL import Image, ImageDraw, ImageFont
 
-from bot.settings import ROOT, choice_label, multi_choice_labels
+from bot.settings import (
+    CHOICES_FINGERPRINT,
+    ROOT,
+    canonical_choice_id,
+    canonical_choice_ids,
+    choice_label,
+    find_choice_item,
+    multi_choice_labels,
+)
 
 log = logging.getLogger(__name__)
 
@@ -147,14 +155,15 @@ def _normalize_multi_choice(raw) -> list[str]:
 
 
 def cache_payload_for_profile(profile: dict, agra: int) -> dict:
-    club_ids = sorted(_normalize_multi_choice(profile.get("club_enrolled")))
+    club_ids = sorted(canonical_choice_ids("clubs", profile.get("club_enrolled")))
     return {
+        "choices_fp": CHOICES_FINGERPRINT,
         "full_name": (profile.get("full_name") or "").strip(),
         "student_id": (profile.get("student_id") or "").strip(),
         "major": (profile.get("major") or "").strip(),
         "club_ids": club_ids,
         "agra": int(agra),
-        "bem_position": (profile.get("bem_position") or "").strip(),
+        "bem_position": canonical_choice_id("bem_positions", profile.get("bem_position")),
         "photo_file_id": (profile.get("photo_file_id") or "").strip(),
     }
 
@@ -264,8 +273,7 @@ def render_kts_png_bytes(
 
     bem_pos_id = payload.get("bem_position")
     if bem_pos_id:
-        from bot.settings import CHOICES
-        bem_pos_item = next((x for x in CHOICES.get("bem_positions", []) if x.get("id") == bem_pos_id), None)
+        bem_pos_item = find_choice_item("bem_positions", bem_pos_id)
         if bem_pos_item:
             b_label = str(bem_pos_item.get("label", ""))
             b_detail = str(bem_pos_item.get("detail", ""))

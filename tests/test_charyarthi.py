@@ -47,7 +47,7 @@ async def test_charyarthi_hierarchy_and_display():
     # 3. Test Divisions & Labels
     divs = get_charyarthi_divisions()
     assert len(divs) > 0
-    # Dosen, editor, dekan, and Biro Eksternal should be in divisions
+    # Dosen, editor, dekan, and MPPS (under Biro Umum) should be in divisions
     div_ids = [d[0] for d in divs]
     assert "d_dosen" in div_ids
     assert "d_editor" in div_ids
@@ -55,12 +55,17 @@ async def test_charyarthi_hierarchy_and_display():
     assert "d_guru_besar" in div_ids
     assert "d_pembina" in div_ids
     assert "d_mpps" in div_ids
-    assert "d_pfp" in div_ids
-    assert "d_pr" in div_ids
-    # Nayaka (Rektor) should be excluded
+    # Removed divisions (PFP, Humas) & Nayaka (Rektor, Sekre, Kabiro) should be excluded
+    assert "d_pfp" not in div_ids
+    assert "d_pr" not in div_ids
+    assert "d_warek3" not in div_ids
     assert "d_rektor" not in div_ids
+    assert "d_kabiro_akademik" not in div_ids
+    assert "d_kabiro_umum" not in div_ids
 
     assert get_division_label("d_editor") == "Editorial & Konten"
+    assert get_division_label("d_kabiro_akademik") == "Kepala Biro Akademik"
+    assert get_division_label("d_warek1") == "Kepala Biro Akademik"
 
 
 @pytest.mark.asyncio
@@ -818,7 +823,7 @@ async def test_charyarthi_deep_qa_edge_cases():
     db = Database()
     conn = await db.connect()
     uid_test = 9922334411
-    div_test = "d_pr"  # Biro Humas
+    div_test = "d_mpps"  # Divisi MPPS (Biro Umum)
 
     try:
         # 1. Setup user with previous REJECTED status

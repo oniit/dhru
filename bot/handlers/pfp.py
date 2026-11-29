@@ -294,7 +294,7 @@ def get_pfp_tutorial_text(is_user_owner: bool) -> tuple[str, InlineKeyboardMarku
 
     if is_user_owner:
         text += (
-            "\n\n👑 <b>Sub Menu Khusus Owner & Divisi PFP:</b>\n"
+            "\n\n👑 <b>Sub Menu Khusus Owner &amp; Admin:</b>\n"
             "• <b>PFP Daily:</b> Rekap pengguna yang forward post hari ini beserta jumlahnya.\n"
             "• <b>PFP Weekly:</b> Rekapan ringkas statistik forward 7 hari terakhir.\n"
             "• <b>Post Keep (Manual):</b> Forward langsung postingan KEEP ke @DhruvaPoster & hapus dari penyimpanan (<code>/post_keep</code> atau <code>/pfp post</code>).\n"
@@ -444,7 +444,7 @@ async def get_pfp_weekly_content(conn, db: Database) -> tuple[str, InlineKeyboar
 
 
 async def is_authorized_pfp_admin(conn, db: Database, uid: int) -> bool:
-    """Mengecek apakah user memiliki wewenang untuk mengeksekusi posting manual PFP (Owner, Admin, atau Divisi PFP)."""
+    """Mengecek apakah user memiliki wewenang untuk mengeksekusi posting manual KEEP (Owner atau Admin)."""
     if is_owner(uid) or is_admin_elevated(uid):
         return True
     if not conn or not db:
@@ -456,11 +456,6 @@ async def is_authorized_pfp_admin(conn, db: Database, uid: int) -> bool:
         role = user["role"]
         if role in (ROLE_OWNER, ROLE_ADMIN):
             return True
-        if role == ROLE_INTERNAL:
-            from bot.handlers.common import is_pfp_division_profile, profile_from_row
-            prof = profile_from_row(user)
-            if is_pfp_division_profile(prof):
-                return True
     except Exception as e:
         log.warning("Error checking pfp admin authorization for uid %s: %s", uid, e)
     return False
@@ -495,7 +490,7 @@ async def cmd_post_keep(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not await is_authorized_pfp_admin(conn, db, uid):
         await update.effective_message.reply_text(
             "⛔ Anda tidak memiliki izin untuk menjalankan perintah ini. "
-            "Hanya Owner, Admin, atau Divisi PFP yang dapat mengeksekusi posting manual.",
+            "Hanya Owner atau Admin yang dapat mengeksekusi posting manual.",
             parse_mode="HTML",
         )
         return
@@ -618,7 +613,7 @@ async def cmd_pfp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         text, kb = get_pfp_tutorial_text(owner_flag)
         if not owner_flag and await is_authorized_pfp_admin(conn, db, uid):
             text += (
-                "\n\n🛠️ <b>Perintah Pengelola (Admin / Divisi PFP):</b>\n"
+                "\n\n🛠️ <b>Perintah Pengelola (Owner / Admin):</b>\n"
                 "• Ketik <code>/post_keep</code> atau <code>/pfp post</code> untuk mem-forward postingan di KEEP ke @DhruvaPoster secara manual dan langsung menghapusnya dari penyimpanan.\n"
                 "<i>(Jadwal kloter otomatis: <b>15:00 WIB</b> dan <b>17:59 WIB</b>)</i>"
             )
@@ -895,7 +890,7 @@ async def cb_pfp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     if data == "pfp:post":
         if not await is_authorized_pfp_admin(conn, db, uid):
-            await query.answer("⛔ Hanya Owner, Admin, atau Divisi PFP yang dapat mengakses menu ini.", show_alert=True)
+            await query.answer("⛔ Hanya Owner atau Admin yang dapat mengakses menu ini.", show_alert=True)
             return
     elif not is_owner(uid):
         await query.answer("⛔ Hanya owner yang dapat mengakses menu ini.", show_alert=True)

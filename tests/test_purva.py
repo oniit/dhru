@@ -47,9 +47,9 @@ async def test_purna_sks_banking_and_fields():
         row_purna = await db.get_user(conn, test_uid)
         prof_purna = profile_from_row(row_purna)
 
-        # Assert specific fields are removed/hidden like public
+        # Assert specific academic course fields are cleared while permanent NIM stays intact
         assert prof_purna.get("major") is None
-        assert prof_purna.get("student_id") is None
+        assert prof_purna.get("student_id") == prof.get("student_id")
         
         # Assert preserved fields
         assert prof_purna.get("muse") == "MuseA"
@@ -84,7 +84,7 @@ async def test_purna_sks_banking_and_fields():
         
         assert prof_final.get("accumulated_sks") == 24
         assert prof_final.get("total_sks") == 24
-        assert prof_final.get("student_id") is None
+        assert prof_final.get("student_id") == prof_student.get("student_id")
 
     finally:
         try:

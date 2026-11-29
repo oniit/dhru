@@ -206,9 +206,11 @@ async def handle_input_code(update: Update, context: ContextTypes.DEFAULT_TYPE, 
         from bot.settings import OWNER_ID, BACKUP_CH_ID
 
         u = update.effective_user
-        username_str = f"@{u.username}" if u.username else "Tanpa Username"
-        name_str = u.first_name
-        if u.last_name: name_str += f" {u.last_name}"
+        username_str = f"@{html.escape(u.username)}" if u.username else "Tanpa Username"
+        raw_name = u.first_name or ""
+        if u.last_name:
+            raw_name = f"{raw_name} {u.last_name}".strip()
+        name_str = html.escape(raw_name or "Tanpa Nama")
 
         if OWNER_ID and str(OWNER_ID) != "0":
             try:
@@ -217,8 +219,8 @@ async def handle_input_code(update: Update, context: ContextTypes.DEFAULT_TYPE, 
                     text=f"🔑 <b>Kode Akses Digunakan</b>\n"
                          f"<b>Oleh:</b> {name_str} ({username_str})\n"
                          f"<b>ID:</b> <code>{u.id}</code>\n"
-                         f"<b>Role:</b> <code>{target_role}</code>\n"
-                         f"<b>Kode:</b> <code>{code}</code>"
+                         f"<b>Role:</b> <code>{html.escape(str(target_role))}</code>\n"
+                         f"<b>Kode:</b> <code>{html.escape(str(code))}</code>"
                 )
             except Exception:
                 pass
@@ -229,7 +231,7 @@ async def handle_input_code(update: Update, context: ContextTypes.DEFAULT_TYPE, 
                     chat_id=BACKUP_CH_ID,
                     text=f"🔑 <b>Kode Akses Digunakan</b>\n"
                          f"<b>Oleh:</b> {name_str} ({username_str})\n"
-                         f"<b>Kode:</b> <code>{code}</code>"
+                         f"<b>Kode:</b> <code>{html.escape(str(code))}</code>"
                 )
             except Exception:
                 pass

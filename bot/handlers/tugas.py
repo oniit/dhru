@@ -22,6 +22,9 @@ from bot.settings import (
     AGRA_REWARD_TUGAS_MABA,
     CHOICES,
     TASK_CH_ID,
+    choice_label,
+    find_choice_item,
+    profile_has_capability,
 )
 from bot.timefmt import format_local_time
 
@@ -50,9 +53,10 @@ def _db(context: ContextTypes.DEFAULT_TYPE):
 
 
 def _class_label(class_id: str) -> str:
-    for item in CHOICES.get("classes", []) + CHOICES.get("clubs", []):
-        if item.get("id") == class_id:
-            return str(item.get("label", class_id))
+    if find_choice_item("classes", class_id):
+        return choice_label("classes", class_id)
+    if find_choice_item("clubs", class_id):
+        return choice_label("clubs", class_id)
     return class_id
 
 
@@ -60,8 +64,7 @@ def _can_manage_tasks(role: str, profile: dict) -> bool:
     """Dosen, Guru Besar, Coach, Admin, Owner, Panitia Ospek bisa membuka tugas."""
     if role in (ROLE_OWNER, ROLE_ADMIN):
         return True
-    jabs = get_user_jabatans(profile)
-    return "d_dosen" in jabs or "d_guru_besar" in jabs or "d_coach" in jabs or "p_panitia_ospek" in jabs
+    return profile_has_capability(profile, "lecturer")
 
 
 def _task_class_ids_for_lecturer(profile: dict) -> list[str]:
@@ -145,13 +148,13 @@ async def _post_or_update_channel(
     text = (
         f"📋 {hashtags}\n\n"
         f"👤 <b>Pengirim:</b> {student_name_esc}\n"
-        f"📚 <b>Matkul:</b> {_class_label(task['class_id'])}\n"
+        f"📚 <b>Matkul:</b> {html.escape(_class_label(task['class_id']))}\n"
         f"📝 <b>Tugas:</b> {task_title_esc}\n\n"
         f"<b>Hasil:</b>\n{content_preview}\n\n"
         f"<b>Status:</b> {status_emoji} {status_label}"
     )
     if sub["status"] == "rejected" and sub["reject_reason"]:
-        text += f"\n<b>Alasan:</b> {sub['reject_reason']}"
+        text += f"\n<b>Alasan:</b> {html.escape(str(sub['reject_reason']))}"
 
     existing_msg_id = sub["channel_message_id"]
     if existing_msg_id:

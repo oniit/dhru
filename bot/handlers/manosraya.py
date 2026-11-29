@@ -91,22 +91,23 @@ async def on_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return ConversationHandler.END
         
     if data == "manos:yes":
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            pass
         return await execute_manosraya(update, context)
 
 async def execute_manosraya(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     sender_id = update.effective_user.id
-    message_text = context.user_data.get("manos_message") if context.user_data else None
+    # Pop atomically before awaiting network I/O to prevent double-click duplicate posts
+    message_text = context.user_data.pop("manos_message", None) if context.user_data else None
     if not message_text:
-        if context.user_data:
-            context.user_data.pop("manos_message", None)
         await update.callback_query.message.edit_text("❌ Pesan tidak ditemukan atau sesi telah berakhir.")
         return ConversationHandler.END
     
     # Send to channel FIRST
     channel_id = MANOS_CH_ID
     if not channel_id:
-        if context.user_data:
-            context.user_data.pop("manos_message", None)
         await update.callback_query.message.edit_text("❌ Sistem belum dikonfigurasi dengan channel manosraya (Yaksa Open Arms). Silakan hubungi admin.")
         return ConversationHandler.END
 
@@ -121,8 +122,6 @@ async def execute_manosraya(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         )
     except Exception as e:
         log.error(f"Failed to send manosraya to channel: {e}")
-        if context.user_data:
-            context.user_data.pop("manos_message", None)
         await update.callback_query.message.edit_text("❌ Gagal mengirim pesan ke channel. Silakan coba lagi nanti.")
         return ConversationHandler.END
 
@@ -135,13 +134,16 @@ async def execute_manosraya(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         sender_id=sender_id,
         message_text=message_text
     )
-    if context.user_data:
-        context.user_data.pop("manos_message", None)
         
     success_msg = f"✅ Pesan berhasil dikirim secara anonim ke Yaksa Open Arms!\nTerima kasih atas aspirasi Anda."
         
     await update.callback_query.message.edit_text(success_msg, disable_web_page_preview=True)
         
+    return ConversationHandler.END
+
+async def _fallback_cancel_manosraya(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if context.user_data:
+        context.user_data.pop("manos_message", None)
     return ConversationHandler.END
 
 cmd_manosraya_router = ConversationHandler(
@@ -151,8 +153,8 @@ cmd_manosraya_router = ConversationHandler(
         CONFIRM: [CallbackQueryHandler(on_confirm_callback, pattern="^manos:")],
     },
     fallbacks=[
-        CommandHandler("cancel", lambda u, c: ConversationHandler.END),
-        MessageHandler(filters.COMMAND, lambda u, c: ConversationHandler.END)
+        CommandHandler("cancel", _fallback_cancel_manosraya),
+        MessageHandler(filters.COMMAND, _fallback_cancel_manosraya),
     ],
     per_chat=True,
     per_user=True,

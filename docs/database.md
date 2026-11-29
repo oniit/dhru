@@ -149,7 +149,7 @@ Verifikasi promosi (LPM / Story) dan relasi Akun Kerja (digunakan pada `/lpm`, `
 ### 14. `bot_settings`
 Konfigurasi dinamis bot (*key-value*).
 - `setting_key` (TEXT PRIMARY KEY), `setting_value` (TEXT NOT NULL)
-- Digunakan untuk: `promo_lpm_keyword`, `promo_story_post`, `ospek_mode`, dan `contract_last_seq` (atomic counter penomoran surat kontrak).
+- Digunakan untuk: `promo_lpm_keyword`, `promo_story_post`, `ospek_mode`, `contract_last_seq` (atomic counter penomoran surat kontrak), dan `choices_migration_2026_v1` (penanda 1-PK-lookup bahwa migrasi ID pilihan lama ke ID kanonik telah selesai dijalankan).
 
 ### 15. `userbot_requests`
 Komunikasi antarmuka (IPC) antara `main.py` dan `checker.py` (Pyrogram userbot), termasuk aksi `GET_MEMBERS`, `RESOLVE`, `FORWARD`, dan `KEEP_TO_POST`.

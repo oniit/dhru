@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -67,6 +71,15 @@ def load_profile_fields() -> tuple[list[FieldDef], list[str]]:
 
 CHOICES = load_choices()
 PROFILE_FIELDS, PROFILE_DISPLAY_KEYS = load_profile_fields()
+
+
+def compute_choices_fingerprint(choices: dict | None = None) -> str:
+    data = CHOICES if choices is None else choices
+    raw = json.dumps(data, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:12]
+
+
+CHOICES_FINGERPRINT = compute_choices_fingerprint(CHOICES)
 
 _raw_token = os.environ.get("BOT_TOKEN", "").strip()
 BOT_TOKEN = _raw_token.split("#")[0].strip() if _raw_token else ""
@@ -140,27 +153,175 @@ def _parse_pos_int_env(name: str, default: int, minimum: int = 0) -> int:
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip().split("#", 1)[0].strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip().split("#", 1)[0].strip() or "gemini-3.5-flash-lite"
-GEMINI_THINKING_LEVEL = os.environ.get("GEMINI_THINKING_LEVEL", "").strip().split("#", 1)[0].strip().upper()
+GEMINI_THINKING_LEVEL = os.environ.get("GEMINI_THINKING_LEVEL", "MINIMAL").strip().split("#", 1)[0].strip().upper() or "MINIMAL"
 GEMINI_SYSTEM_PROMPT = os.environ.get(
     "GEMINI_SYSTEM_PROMPT",
-    "Kamu adalah asisten AI yang ramah, membantu, akurat, dan menjawab pertanyaan dengan ringkas serta jelas dalam bahasa Indonesia.",
+    "Jawab ringkas dan ramah dalam Bahasa Indonesia klasik-akademik (EYD modern, diksi sopan berwibawa seperti warta/terhimpun/kiranya/perkenankan, tanpa ejaan oe/dj, tidak lebay).",
 ).strip()
-GEMINI_MAX_TOKENS = _parse_pos_int_env("GEMINI_MAX_TOKENS", 1200, minimum=64)
-AI_HISTORY_TURNS = _parse_pos_int_env("AI_HISTORY_TURNS", 6, minimum=0)
-AI_COOLDOWN_SEC = _parse_pos_int_env("AI_COOLDOWN_SEC", 5, minimum=0)
+GEMINI_MAX_TOKENS = _parse_pos_int_env("GEMINI_MAX_TOKENS", 800, minimum=64)
+AI_HISTORY_TURNS = _parse_pos_int_env("AI_HISTORY_TURNS", 4, minimum=0)
+AI_COOLDOWN_SEC = _parse_pos_int_env("AI_COOLDOWN_SEC", 10, minimum=0)
+
+
+_LEGACY_CHARYARTHI_EXCLUDED = frozenset({
+    "d_rektor", "d_sekre", "d_kabiro_akademik", "d_kabiro_umum",
+    "d_warek1", "d_warek2", "d_warek3",
+    "p_panitia_ospek", "d_eksternal", "d_lain",
+})
+
+_DEFAULT_CAPABILITIES: dict[str, set[str]] = {
+    "sekre": {"d_sekre"},
+    "dekan": {"d_dekan"},
+    "staff_faculty": {"d_dekan"},
+    "lecturer": {"d_dosen", "d_guru_besar", "d_coach", "p_panitia_ospek"},
+    "general_classes": {"d_guru_besar"},
+    "major_classes": {"d_dosen"},
+    "club_enrolled": {"d_coach"},
+    "pembina_bem": {"d_pembina"},
+    "sdm": {"d_hrd", "d_umum_sdm"},
+    "ospek": {"p_panitia_ospek"},
+}
+
+
+def _fold_choice_text(text: str | None) -> str:
+    """Normalisasi teks pilihan (hapus diakritik, samakan pemisah _/- menjadi spasi, lowercase)."""
+    decomposed = unicodedata.normalize("NFKD", text or "")
+    plain = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", plain.replace("_", " ").replace("-", " ")).strip().lower()
+
+
+def _normalize_id_list_arg(raw) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, list):
+        return [str(x).strip() for x in raw if x is not None and str(x).strip()]
+    if isinstance(raw, str) and raw.strip():
+        return [raw.strip()]
+    return []
+
+
+def find_choice_item(choices_key: str, choice_id: str | None) -> dict | None:
+    """Cari entri YAML berdasarkan `id` kanonik maupun `legacy_ids`."""
+    target = str(choice_id or "").strip()
+    if not target:
+        return None
+    items = CHOICES.get(choices_key, [])
+    for item in items:
+        if str(item.get("id") or "") == target:
+            return item
+    for item in items:
+        legacy = item.get("legacy_ids") or []
+        if target in [str(x) for x in legacy]:
+            return item
+    return None
+
+
+def canonical_choice_id(choices_key: str, choice_id: str | None) -> str:
+    """Petakan ID lama (`legacy_ids`) ke ID kanonik saat ini; biarkan apa adanya jika tak dikenal."""
+    target = str(choice_id or "").strip()
+    if not target:
+        return ""
+    item = find_choice_item(choices_key, target)
+    if item and item.get("id"):
+        return str(item["id"])
+    return target
+
+
+def canonical_choice_ids(choices_key: str, raw) -> list[str]:
+    """Normalisasi list/string ID pilihan menjadi list ID kanonik tanpa duplikat."""
+    out: list[str] = []
+    for x in _normalize_id_list_arg(raw):
+        cid = canonical_choice_id(choices_key, x)
+        if cid and cid not in out:
+            out.append(cid)
+    return out
+
+
+def legacy_id_map(choices_key: str) -> dict[str, str]:
+    """Bangun peta `{legacy_id: canonical_id}` langsung dari `config/choices.yaml`."""
+    mapping: dict[str, str] = {}
+    for item in CHOICES.get(choices_key, []):
+        cid = str(item.get("id") or "").strip()
+        if not cid:
+            continue
+        for old_id in item.get("legacy_ids") or []:
+            old_s = str(old_id).strip()
+            if old_s and old_s != cid:
+                mapping[old_s] = cid
+    return mapping
+
+
+def is_general_class_item(item: dict) -> bool:
+    cid = str(item.get("id") or "")
+    return bool(item.get("is_general")) or cid.startswith("umum_")
+
+
+def is_maba_class_item(item: dict) -> bool:
+    cid = str(item.get("id") or "")
+    return bool(item.get("is_maba_only")) or cid == "ospek_maba"
+
+
+def choice_ids_with_capability(capability: str, *, choices_key: str = "position_details") -> set[str]:
+    """Kembalikan seluruh ID jabatan yang memiliki capability tertentu dari YAML (plus fallback default)."""
+    ids = set(_DEFAULT_CAPABILITIES.get(capability, set()))
+    for item in CHOICES.get(choices_key, []):
+        iid = str(item.get("id") or "").strip()
+        if not iid:
+            continue
+        caps = [str(c) for c in (item.get("capabilities") or [])]
+        if capability in caps:
+            ids.add(iid)
+            for leg in item.get("legacy_ids") or []:
+                ids.add(str(leg).strip())
+    return ids
+
+
+def profile_has_capability(profile: dict | None, capability: str) -> bool:
+    """Cek apakah profil punya jabatan (termasuk `legacy_ids` & kompatibilitas `bem_position`) dengan capability tertentu."""
+    if not profile:
+        return False
+    raw_jabs = _normalize_id_list_arg(profile.get("position_detail")) + _normalize_id_list_arg(profile.get("bem_position"))
+    jabs = set(raw_jabs) | set(canonical_choice_ids("position_details", raw_jabs))
+    cap_ids = choice_ids_with_capability(capability)
+    if jabs & cap_ids:
+        return True
+    if capability == "pembina_bem" and canonical_choice_id("positions", profile.get("position")) == "pembina":
+        return True
+    return False
+
+
+def resolve_highest_position_id(position_detail_ids) -> str | None:
+    """Tentukan `position` (पदवी) prioritas tertinggi dari daftar `position_detail`."""
+    detail_ids = canonical_choice_ids("position_details", position_detail_ids)
+    if not detail_ids:
+        return None
+    detail_set = set(detail_ids)
+    positions: list[str] = []
+    for item in CHOICES.get("position_details", []):
+        iid = str(item.get("id") or "")
+        if iid in detail_set:
+            pos = canonical_choice_id("positions", item.get("position"))
+            if pos and pos not in positions:
+                positions.append(pos)
+    if not positions:
+        return None
+    pos_order = {str(item.get("id")): i for i, item in enumerate(CHOICES.get("positions", []))}
+    return min(positions, key=lambda p: pos_order.get(p, 999))
 
 
 def get_charyarthi_divisions() -> list[tuple[str, str]]:
-    # Hanya Nayaka (pimpinan tertinggi: Rektor, Warek, Sekretaris) dan penugasan khusus yang dikecualikan dari pendaftaran calon staf
-    excluded_ids = {
-        "d_rektor", "d_sekre",
-        "p_panitia_ospek", "d_eksternal", "d_lain"
-    }
+    """Daftar divisi yang terbuka untuk pendaftaran Chāryārthī (dikontrol via `charyarthi_open` di YAML)."""
     items = []
     for item in CHOICES.get("position_details", []):
         iid = str(item.get("id", ""))
-        if iid and iid not in excluded_ids:
-            items.append((iid, str(item.get("label", iid))))
+        if not iid:
+            continue
+        if "charyarthi_open" in item:
+            if not item.get("charyarthi_open"):
+                continue
+        elif iid in _LEGACY_CHARYARTHI_EXCLUDED:
+            continue
+        items.append((iid, str(item.get("label", iid))))
     return items
 
 
@@ -171,38 +332,54 @@ def get_division_label(div_id: str | None) -> str:
 
 
 def resolve_division_id(query: str | None) -> str | None:
+    """Resolusi input divisi berdasarkan ID, prefix, `legacy_ids`, `aliases`, maupun label di YAML."""
     if not query:
         return None
-    q = query.strip().lower()
-    divs = get_charyarthi_divisions()
-    # 1. Exact ID match (e.g. "d_editor")
-    for did, lbl in divs:
-        if did.lower() == q:
-            return did
-    # 2. Match without 'd_' prefix (e.g. "editor" -> "d_editor")
-    for did, lbl in divs:
-        clean = did[2:] if did.startswith("d_") else did
-        if clean.lower() == q:
-            return did
-    # 3. Label exact / substring match (e.g. "editorial", "sdm", "sarpras")
-    for did, lbl in divs:
-        if q in lbl.lower():
-            return did
-    # 4. Special aliases
-    alias_map = {
-        "sdm": "d_hrd",
-        "konten": "d_editor",
-        "editorial": "d_editor",
-        "pelatih": "d_coach",
-        "pembina": "d_pembina",
-        "sarana": "d_sarpras",
-        "gurubesar": "d_guru_besar",
-        "humas": "d_pr",
-        "eksternal": "d_mpps",
-        "hubungan_eksternal": "d_mpps",
+    q_raw = query.strip().lower()
+    q_fold = _fold_choice_text(query)
+    if not q_fold:
+        return None
+
+    open_ids = {did for did, _ in get_charyarthi_divisions()}
+    pos_labels = {
+        str(p.get("id")): _fold_choice_text(str(p.get("label", "")))
+        for p in CHOICES.get("positions", [])
+        if p.get("id")
     }
-    if q in alias_map:
-        return alias_map[q]
+    candidates = [
+        item for item in CHOICES.get("position_details", [])
+        if str(item.get("id") or "") in open_ids
+    ]
+
+    # 1. Exact ID / tanpa prefix d_ atau p_ / legacy_ids
+    for item in candidates:
+        did = str(item.get("id") or "")
+        clean = did[2:] if did.startswith(("d_", "p_")) else did
+        legacy_norms = {_fold_choice_text(str(x)) for x in (item.get("legacy_ids") or [])}
+        legacy_stripped = {
+            _fold_choice_text(str(x)[2:] if str(x).startswith(("d_", "p_")) else str(x))
+            for x in (item.get("legacy_ids") or [])
+        }
+        if did.lower() == q_raw or clean.lower() == q_raw or q_fold in legacy_norms or q_fold in legacy_stripped:
+            return did
+
+    # 2. Exact match pada aliases atau label (setelah fold diakritik & pemisah)
+    for item in candidates:
+        did = str(item.get("id") or "")
+        lbl_fold = _fold_choice_text(str(item.get("label") or did))
+        alias_folds = {_fold_choice_text(str(a)) for a in (item.get("aliases") or [])}
+        pos_fold = pos_labels.get(str(item.get("position") or ""), "")
+        if q_fold == lbl_fold or q_fold in alias_folds or (pos_fold and q_fold in pos_fold.split()):
+            return did
+
+    # 3. Substring fallback pada label, alias, atau nama posisi Sansekerta
+    for item in candidates:
+        did = str(item.get("id") or "")
+        lbl_fold = _fold_choice_text(str(item.get("label") or did))
+        alias_folds = [_fold_choice_text(str(a)) for a in (item.get("aliases") or [])]
+        pos_fold = pos_labels.get(str(item.get("position") or ""), "")
+        if q_fold in lbl_fold or any(q_fold in a for a in alias_folds) or (pos_fold and q_fold in pos_fold):
+            return did
     return None
 
 # Agra Rewards Configuration
@@ -258,27 +435,25 @@ def is_admin_elevated(user_id: int) -> bool:
 def choice_label(choices_key: str, choice_id: str | None) -> str:
     if not choice_id:
         return "—"
-    for item in CHOICES.get(choices_key, []):
-        if item.get("id") == choice_id:
-            return str(item.get("label", choice_id))
-    return choice_id
+    item = find_choice_item(choices_key, choice_id)
+    if item:
+        return str(item.get("label", choice_id))
+    return str(choice_id)
 
 
 def filtered_choice_items(field_def: FieldDef, profile: dict) -> list[dict]:
     """Opsi untuk field choice/multi_choice; filter by `faculty` di tiap item jika filter_by_field di-set."""
     key = field_def.choices_key or ""
     raw = list(CHOICES.get(key, []))
-    
+
     if key == "classes":
-        pd = profile.get("position_detail")
-        jabs = pd if isinstance(pd, list) else ([pd] if pd else [])
-        is_gb = "d_guru_besar" in jabs
+        is_gb = profile_has_capability(profile, "general_classes")
         filtered = []
         for item in raw:
-            cid = str(item.get("id", ""))
-            if is_gb and not cid.startswith("umum_"):
+            gen = is_general_class_item(item)
+            if is_gb and not gen:
                 continue
-            if not is_gb and cid.startswith("umum_"):
+            if not is_gb and gen:
                 continue
             filtered.append(item)
         raw = filtered
@@ -302,33 +477,26 @@ def filtered_choice_items(field_def: FieldDef, profile: dict) -> list[dict]:
 def is_choice_allowed_for_profile(
     field_def: FieldDef, profile: dict, choice_id: str
 ) -> bool:
+    key = field_def.choices_key or ""
     allowed = {str(x.get("id")) for x in filtered_choice_items(field_def, profile)}
-    return choice_id in allowed
+    canon = canonical_choice_id(key, choice_id) if key else choice_id
+    return choice_id in allowed or canon in allowed
 
 
 def field_applies_to_role(field_def: FieldDef, role: str, profile: dict | None = None) -> bool:
-    def has_jabatan(jab_id: str) -> bool:
-        if not profile:
-            return False
-        pd = profile.get("position_detail")
-        if isinstance(pd, list):
-            return jab_id in pd
-        return pd == jab_id
-
     if field_def.key == "staff_faculty":
-        return has_jabatan("d_dekan")
+        return profile_has_capability(profile, "staff_faculty")
 
     if field_def.key == "club_enrolled":
         if role in ("student", "bem"):
             return True
-        if has_jabatan("d_coach"):
-            return True
-        return False
-        
+        return profile_has_capability(profile, "club_enrolled")
+
     if field_def.key == "teaching_classes":
-        if has_jabatan("d_dosen") or has_jabatan("d_guru_besar"):
-            return True
-        return False
+        return (
+            profile_has_capability(profile, "major_classes")
+            or profile_has_capability(profile, "general_classes")
+        )
 
     if field_def.roles is None:
         return True
@@ -340,5 +508,6 @@ def multi_choice_labels(choices_key: str, ids: list[str] | None) -> str:
         return "—"
     order = [str(x.get("id")) for x in CHOICES.get(choices_key, [])]
     rank = {cid: i for i, cid in enumerate(order)}
-    sorted_ids = sorted((str(i) for i in ids if i), key=lambda x: rank.get(x, 999))
+    deduped = canonical_choice_ids(choices_key, ids)
+    sorted_ids = sorted(deduped, key=lambda x: rank.get(x, 999))
     return ", ".join(choice_label(choices_key, i) for i in sorted_ids)

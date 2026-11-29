@@ -34,12 +34,12 @@ Dokumen ini merangkum perintah yang dapat dipanggil (_command_) oleh pengguna da
 - `/story <link>` — Men-submit link Story Telegram yang berisi repost _channel post_ untuk divalidasi dan mendapatkan reward Agra.
 
 ## Fitur Penyimpanan & Forward Post (/pfp)
-- `/pfp` — Menampilkan panduan/tutor pemakaian perintah `/pfp` beserta informasi reward (+1 Agra per post yang berhasil diforward) dan status Akun Kerja bila tertaut. Jika pemanggil adalah Owner/PFP, menampilkan sub-menu khusus Owner (`pfp daily`, `pfp weekly`, serta tombol pintas `Post Manual`).
+- `/pfp` — Menampilkan panduan/tutor pemakaian perintah `/pfp` beserta informasi reward (+1 Agra per post yang berhasil diforward) dan status Akun Kerja bila tertaut. Jika pemanggil adalah Owner/Admin, menampilkan sub-menu pengelola (`pfp daily`/`pfp weekly` khusus Owner, serta tombol pintas `Post Manual` untuk Owner & Admin).
 - `/pfp <link>` — Mem-forward 1 postingan channel Telegram ke channel penyimpanan (`KEEP_CH_ID`). Mendukung link publik (`t.me/channel/123`), privat (`t.me/c/12345/123`), maupun link topik forum (`t.me/c/12345/5/123`), menolak self-loop dari `KEEP_CH_ID`/`POST_CH_ID`/`@DhruvaPoster` dan duplikasi kloter aktif. Setiap post yang berhasil diforward otomatis memberikan +1 Agra ke pengguna (atau langsung ke **Akun Utama** jika perintah dijalankan dari **Akun Kerja** yang ditautkan via `/link_kerja`).
 - `/pfp <link_awal> to <link_akhir>` — Mem-forward rentang postingan channel Telegram secara berurutan dan massal (maksimal 100 postingan sekaligus). Memberikan reward +1 Agra per post yang berhasil diforward (otomatis masuk ke Akun Utama bila dijalankan melalui Akun Kerja).
 - `/pfp daily` — (Khusus Owner) Menampilkan rekap pengguna yang berhasil mem-forward postingan hari ini beserta jumlah post yang diforward.
 - `/pfp weekly` — (Khusus Owner) Menampilkan ringkasan statistik forward harian selama 7 hari terakhir (jumlah pengguna unik dan total post).
-- `/post_keep` atau `/pfp post` (alias: `/pfp_post`, `/flush_keep`) — (Owner / Admin / Divisi PFP) Mem-forward seluruh postingan yang tertampung di channel penyimpanan (`KEEP_CH_ID`) secara instan ke channel poster (`POST_CH_ID` / `@DhruvaPoster`) dan langsung menghapus postingan tersebut dari channel penyimpanan agar tidak menumpuk dan tidak ter-post ulang pada jadwal berikutnya. Sangat berguna untuk postingan susulan/terlambat di luar jam kloter otomatis (15:00 WIB & 17:59 WIB). Setiap eksekusi kloter otomatis juga mengirimkan laporan perbandingan `/pfp` berhasil vs post terforward ke private chat Owner.
+- `/post_keep` atau `/pfp post` (alias: `/pfp_post`, `/flush_keep`) — (Owner / Admin) Mem-forward seluruh postingan yang tertampung di channel penyimpanan (`KEEP_CH_ID`) secara instan ke channel poster (`POST_CH_ID` / `@DhruvaPoster`) dan langsung menghapus postingan tersebut dari channel penyimpanan agar tidak menumpuk dan tidak ter-post ulang pada jadwal berikutnya. Sangat berguna untuk postingan susulan/terlambat di luar jam kloter otomatis (15:00 WIB & 17:59 WIB). Setiap eksekusi kloter otomatis juga mengirimkan laporan perbandingan `/pfp` berhasil vs post terforward ke private chat Owner.
 
 ## Manajemen (Khusus Owner / Admin / Staff Terpilih)
 - `/gencode` — (Hanya Owner) Dashboard dan sub menu manajemen kode akses registrasi standar dan Warkat Kehormatan (dilengkapi tombol interaktif status stok kode). Jika dipanggil dengan argumen `/gencode <jumlah> [role]`, langsung membuat kode akses peran target (default: student).
@@ -73,7 +73,7 @@ Dokumen ini merangkum perintah yang dapat dipanggil (_command_) oleh pengguna da
 - `/acc_charyarthi <user_id> [1|2]` — (Owner/Admin) Menerima pelamar Chāryārthī menjadi staf internal pada divisi pilihan 1 atau 2, dan mengirimkan notifikasi instruksi tanda tangan `/kontrak`.
 - `/reject_charyarthi <user_id>` — (Owner/Admin) Menolak pelamar Chāryārthī, me-rollback role ke `public`, dan mengirimkan pesan apresiasi sopan.
 - `/setting_charyarthi` — (Owner/Admin) Menu interaktif tombol toggle (✅/❌) saklar pendaftaran Chāryārthī master switch dan per divisi yang dibuka.
-- `/soal [divisi]` / `/soal_divisi` — (Owner/Admin/SDM/Staf Internal) Menu interaktif pemilihan divisi dan pengelolaan soal tes studi kasus calon staf Chāryārthī. ID divisi yang tersedia: `dekan`, `guru_besar`, `dosen`, `coach`, `pembina`, `editor`, `hrd`, `sarpras`, `mpps`, `pfp`, `pr`.
+- `/soal [divisi]` / `/soal_divisi` — (Owner/Admin/SDM/Staf Internal) Menu interaktif pemilihan divisi dan pengelolaan soal tes studi kasus calon staf Chāryārthī. ID divisi aktif yang tersedia: `dekan`, `guru_besar`, `dosen`, `coach`, `pembina`, `editor`, `hrd`, `sarpras`, `mpps`.
 - `/setsoal <divisi>\n1. Soal 1\n2. Soal 2...` — (Owner/Admin/SDM/Staf Internal) Mengatur seluruh daftar soal divisi sekaligus secara cepat via copy-paste.
 - `/tambah_soal <divisi> <pertanyaan>` — (Owner/Admin/SDM/Staf Internal) Menambahkan 1 soal baru pada urutan terakhir divisi.
 - `/hapus_soal <divisi> <no_soal>` — (Owner/Admin/SDM/Staf Internal) Menghapus soal pada nomor urut tertentu dan mengurutkan ulang sisanya.
@@ -88,7 +88,7 @@ Dokumen ini merangkum perintah yang dapat dipanggil (_command_) oleh pengguna da
 
 ## Ekstra
 - `/kartu` & `/foto` — Menghasilkan gambar kartu ID (KTS/KIC) otomatis berdasarkan peran pengguna, dan mengatur pas foto kartu.
-- `/ai <pertanyaan>` — Bertanya ke asisten AI Gemini secara langsung (terbuka untuk semua pengguna di **grup**; di **PM** khusus **Shishya, Internal, Admin, dan Owner**; mendukung *reply* ke pesan tertentu sebagai konteks).
+- `/ai <pertanyaan>` — Bertanya ke asisten AI Dhruva secara langsung (terbuka untuk semua pengguna di **grup**; di **PM** khusus **Shishya, Internal, Admin, dan Owner**; mendukung *reply* pesan panjang hingga 4.000 karakter beserta *text mention* sebagai konteks, pembacaan data aman seperti peringkat Agra, presensi, jabatan Chārya, statistik warga, profil diri, serta khusus Owner dapat menyusun draf command `/add` siap-copas dari rekapan nama secara *read-only*).
 - `/ai_reset` — Menghapus riwayat topik percakapan `/ai` Anda di chat saat ini.
 - `/kontrak` — Manajemen kontrak kerja staf internal:
   - `/kontrak saya` — Meninjau draf (staf baru) atau melihat kontrak kerja aktif staf.

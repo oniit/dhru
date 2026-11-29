@@ -274,8 +274,9 @@ async def test_qa_security_authorization_matrix_for_post_keep_and_pfp_menus():
         assert await pfp.is_authorized_pfp_admin(conn, db, 3) is False
         assert await pfp.is_authorized_pfp_admin(conn, db, 4) is False
         assert await pfp.is_authorized_pfp_admin(conn, db, 5) is False
-        assert await pfp.is_authorized_pfp_admin(conn, db, 6) is True
-        assert await pfp.is_authorized_pfp_admin(conn, db, 7) is True
+        # Divisi PFP dihapus -> staf internal (termasuk pemegang legacy d_pfp) tidak lagi punya akses admin /pfp
+        assert await pfp.is_authorized_pfp_admin(conn, db, 6) is False
+        assert await pfp.is_authorized_pfp_admin(conn, db, 7) is False
         assert await pfp.is_authorized_pfp_admin(conn, db, 8) is True
         assert await pfp.is_authorized_pfp_admin(conn, db, 9) is True
 
@@ -724,11 +725,14 @@ async def test_qa_aiosqlite_row_mock_compatibility_across_pfp_and_jobs():
     assert int(stats_row["total_commands"]) == 3
     assert int(stats_row["total_posts"]) == 12
 
-    user_row = AiosqliteRowMock((6, "internal", '{"position_detail": ["d_pfp"]}'), ["telegram_id", "role", "profile_json"])
+    internal_row = AiosqliteRowMock((6, "internal", '{"position_detail": ["d_pfp"]}'), ["telegram_id", "role", "profile_json"])
+    admin_row = AiosqliteRowMock((8, "admin", '{}'), ["telegram_id", "role", "profile_json"])
     mock_db = AsyncMock()
-    mock_db.get_user.return_value = user_row
     with patch("bot.handlers.pfp.is_owner", return_value=False), patch("bot.handlers.pfp.is_admin_elevated", return_value=False):
-        assert await pfp.is_authorized_pfp_admin(MagicMock(), mock_db, 6) is True
+        mock_db.get_user.return_value = internal_row
+        assert await pfp.is_authorized_pfp_admin(MagicMock(), mock_db, 6) is False
+        mock_db.get_user.return_value = admin_row
+        assert await pfp.is_authorized_pfp_admin(MagicMock(), mock_db, 8) is True
 
 
 @pytest.mark.asyncio
