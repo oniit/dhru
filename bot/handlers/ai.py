@@ -161,11 +161,15 @@ def split_ai_chunks(text: str, max_html_len: int = MAX_AI_HTML_CHARS) -> list[st
 def _build_gemini_payload(history: list[dict], prompt: str) -> dict:
     contents = list(history)
     contents.append({"role": "user", "parts": [{"text": prompt}]})
+    gen_cfg: dict = {
+        "maxOutputTokens": max(64, int(settings.GEMINI_MAX_TOKENS)),
+    }
+    thinking_level = getattr(settings, "GEMINI_THINKING_LEVEL", "").strip().upper()
+    if thinking_level in ("MINIMAL", "LOW", "MEDIUM", "HIGH"):
+        gen_cfg["thinkingConfig"] = {"thinkingLevel": thinking_level}
     payload: dict = {
         "contents": contents,
-        "generationConfig": {
-            "maxOutputTokens": max(64, int(settings.GEMINI_MAX_TOKENS)),
-        },
+        "generationConfig": gen_cfg,
     }
     if settings.GEMINI_SYSTEM_PROMPT:
         payload["systemInstruction"] = {"parts": [{"text": settings.GEMINI_SYSTEM_PROMPT}]}
@@ -178,7 +182,7 @@ async def _stream_gemini_sse(history: list[dict], prompt: str) -> AsyncIterator[
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY belum diatur.")
 
-    model = settings.GEMINI_MODEL.strip() or "gemini-2.5-flash"
+    model = settings.GEMINI_MODEL.strip() or "gemini-3.5-flash-lite"
     url = GEMINI_ENDPOINT_TMPL.format(model=model)
     headers = {
         "Content-Type": "application/json",
@@ -210,7 +214,7 @@ async def _stream_gemini_sse(history: list[dict], prompt: str) -> AsyncIterator[
                 parts_text = [
                     part["text"]
                     for part in (content.get("parts") or [])
-                    if isinstance(part, dict) and part.get("text")
+                    if isinstance(part, dict) and part.get("text") and not part.get("thought")
                 ]
                 if parts_text:
                     yield "".join(parts_text)

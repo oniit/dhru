@@ -68,7 +68,8 @@ def _make_ctx(role: str | None = ROLE_STUDENT) -> MagicMock:
 def _clean_ai_state(monkeypatch: pytest.MonkeyPatch):
     ai.clear_ai_sessions()
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "AIzaDummyKey")
-    monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setattr(settings, "GEMINI_THINKING_LEVEL", "")
     monkeypatch.setattr(settings, "GEMINI_MAX_TOKENS", 1200)
     monkeypatch.setattr(settings, "AI_HISTORY_TURNS", 2)
     monkeypatch.setattr(settings, "AI_COOLDOWN_SEC", 5)
@@ -212,3 +213,9 @@ def test_help_for_roles_visibility():
     assert "/ai" in commands.help_for_role(ROLE_ADMIN, {})
     assert "/ai" not in commands.help_for_role(ROLE_PUBLIC, {})
     assert "/ai" not in commands.help_for_role(ROLE_PURNA, {})
+
+
+def test_build_gemini_payload_with_thinking_level(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(settings, "GEMINI_THINKING_LEVEL", "MINIMAL")
+    payload = ai._build_gemini_payload([], "tes")
+    assert payload["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "MINIMAL"}

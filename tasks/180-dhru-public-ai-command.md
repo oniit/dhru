@@ -4,7 +4,7 @@
 User menginginkan fitur tanya-jawab AI berbasis Gemini API yang ringan untuk langsung dipakai pada bot Dhruva utama melalui perintah `/ai`: terbuka untuk siapa saja di dalam **grup**, sedangkan di **private chat (PM)** dibatasi khusus untuk **Internal, Admin, Owner, dan Shishya** (`ROLE_STUDENT`, `ROLE_BEM`), hemat token, tidak menyebabkan rebutan respon, dan tidak membebani kuota read Turso DB. Sementara itu, konsep bot AI tersendiri untuk tim tepercaya (proyek baru terpisah) disusun dalam dokumen PRD terpisah dan file `ai_bot.py` prototipe sebelumnya dibersihkan dari repositori `dhru`.
 
 ## Implementasi Teknis
-- **`bot/settings.py`**: Menambahkan pembacaan konfigurasi `.env` opsional untuk `/ai`: `GEMINI_API_KEY`, `GEMINI_MODEL` (default `gemini-2.5-flash`), `GEMINI_SYSTEM_PROMPT`, `GEMINI_MAX_TOKENS` (default `1200`), `AI_HISTORY_TURNS` (default `6`), dan `AI_COOLDOWN_SEC` (default `5`). Bot tetap boot normal jika `GEMINI_API_KEY` belum diisi.
+- **`bot/settings.py`**: Menambahkan pembacaan konfigurasi `.env` opsional untuk `/ai`: `GEMINI_API_KEY`, `GEMINI_MODEL` (default `gemini-3.5-flash-lite`), `GEMINI_THINKING_LEVEL` (opsional `MINIMAL|LOW|MEDIUM|HIGH`), `GEMINI_SYSTEM_PROMPT`, `GEMINI_MAX_TOKENS` (default `1200`), `AI_HISTORY_TURNS` (default `6`), dan `AI_COOLDOWN_SEC` (default `5`). Bot tetap boot normal jika `GEMINI_API_KEY` belum diisi.
 - **`bot/handlers/ai.py`**:
   - Menambahkan guard `_is_ai_allowed`: mengizinkan semua pengguna di **grup** (`0` query DB); di **PM** langsung meloloskan `is_admin_elevated` (`0` query DB) dan memvalidasi role `(ROLE_OWNER, ROLE_ADMIN, ROLE_INTERNAL, ROLE_STUDENT, ROLE_BEM)` untuk pengguna lain via `user_row`.
   - Menyimpan sesi dalam `OrderedDict` LRU berbatas (`MAX_AI_SESSIONS = 500`) per kunci `(chat_id, user_id)` agar obrolan antar user di grup tidak bercampur dan RAM tetap terkontrol.
@@ -17,5 +17,5 @@ User menginginkan fitur tanya-jawab AI berbasis Gemini API yang ringan untuk lan
 - **`docs/architecture.md` & `docs/commands.md`**: Diperbarui agar selaras dengan fitur `/ai`.
 
 ## Verifikasi
-- `python -m py_compile bot/handlers/ai.py bot/handlers/commands.py`: **exit code 0**.
-- `python -m pytest tests/test_dhru_ai.py tests/test_terminal_bot.py tests/test_public_menu.py tests/test_help_and_export_json.py -v`: **19 passed in 6.56s** (6 test offline `/ai` dengan access control grup vs PM whitelist + 6 test `terminal_bot.py` + 2 test public menu + 5 test help & export).
+- `python -m py_compile bot/settings.py bot/handlers/ai.py`: **exit code 0**.
+- `python -m pytest tests/test_dhru_ai.py tests/test_terminal_bot.py tests/test_public_menu.py tests/test_help_and_export_json.py -v`: **20 passed in 9.41s** (7 test offline `/ai` + 6 test `terminal_bot.py` + 2 test public menu + 5 test help & export).

@@ -139,7 +139,8 @@ def _parse_pos_int_env(name: str, default: int, minimum: int = 0) -> int:
         return default
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip().split("#", 1)[0].strip()
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip().split("#", 1)[0].strip() or "gemini-2.5-flash"
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip().split("#", 1)[0].strip() or "gemini-3.5-flash-lite"
+GEMINI_THINKING_LEVEL = os.environ.get("GEMINI_THINKING_LEVEL", "").strip().split("#", 1)[0].strip().upper()
 GEMINI_SYSTEM_PROMPT = os.environ.get(
     "GEMINI_SYSTEM_PROMPT",
     "Kamu adalah asisten AI yang ramah, membantu, akurat, dan menjawab pertanyaan dengan ringkas serta jelas dalam bahasa Indonesia.",
