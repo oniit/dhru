@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from telegram import Chat, ChatMember, Update, User
-from telegram.error import Forbidden
+from telegram.error import BadRequest, Forbidden
 
 from bot import settings
 from bot.handlers import commands, messages, register
@@ -393,6 +393,51 @@ class TestBotGroupsFeature(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue({"grup", "groups", "listgrup", "kickbot", "leavegrup", "keluargrup"}.issubset(cmd_names))
         self.assertIn("^botgrp:", cb_patterns)
+
+    async def test_deactivated_and_migrated_group_auto_deactivated(self) -> None:
+        db = MagicMock()
+        db.get_bot_chat = AsyncMock(
+            return_value={"chat_id": -5338302830, "type": "group", "title": "Grup Lama"}
+        )
+        db.upsert_bot_chat = AsyncMock()
+        ctx = _make_ctx(db)
+
+        # 1. leave_chat raises BadRequest("Chat is deactivated") -> cleaned up as inactive
+        ctx.bot.leave_chat = AsyncMock(side_effect=BadRequest("Chat is deactivated"))
+        ok, msg = await commands._kick_bot_from_group(ctx.bot, db, ctx.application.bot_data["conn"], -5338302830)
+        self.assertTrue(ok)
+        self.assertIn("Status diperbarui menjadi nonaktif", msg)
+        db.upsert_bot_chat.assert_awaited_once_with(
+            conn=ctx.application.bot_data["conn"],
+            chat_id=-5338302830,
+            chat_type="group",
+            title="Grup Lama",
+            is_active=False,
+        )
+
+        # 2. get_chat returns migrated basic group -> auto-deactivated in /grup listing
+        db.upsert_bot_chat.reset_mock()
+        ctx.bot.get_chat = AsyncMock(
+            return_value=MagicMock(
+                title="Grup Lama",
+                type="group",
+                username=None,
+                invite_link=None,
+                migrate_to_chat_id=-100999888,
+            )
+        )
+        info = await commands._fetch_group_info_and_link(
+            ctx.bot, db, ctx.application.bot_data["conn"], -5338302830, "Grup Lama"
+        )
+        self.assertFalse(info["still_active"])
+        self.assertIn("migrasi", info["link_note"])
+        db.upsert_bot_chat.assert_awaited_once_with(
+            conn=ctx.application.bot_data["conn"],
+            chat_id=-5338302830,
+            chat_type="group",
+            title="Grup Lama",
+            is_active=False,
+        )
 
 
 if __name__ == "__main__":

@@ -7974,10 +7974,12 @@ def _is_chat_gone_error(exc: Exception) -> bool:
         tok in msg
         for tok in (
             "chat not found",
+            "chat is deactivated",
+            "chat was deactivated",
+            "group chat was deactivated",
             "bot was kicked",
             "bot is not a member",
             "not a member of the",
-            "group chat was deactivated",
         )
     )
 
@@ -7986,6 +7988,7 @@ async def _fetch_group_info_and_link(
     bot, db, conn, chat_id: int, cached_title: str
 ) -> dict:
     fallback_title = cached_title or "Tanpa Nama"
+    inferred_type = "group" if str(chat_id).startswith("-") and not str(chat_id).startswith("-100") else "supergroup"
     try:
         chat = await bot.get_chat(chat_id)
     except Exception as e:
@@ -7994,7 +7997,7 @@ async def _fetch_group_info_and_link(
                 await db.upsert_bot_chat(
                     conn=conn,
                     chat_id=chat_id,
-                    chat_type="supergroup",
+                    chat_type=inferred_type,
                     title=fallback_title,
                     is_active=False,
                 )
@@ -8016,7 +8019,27 @@ async def _fetch_group_info_and_link(
         }
 
     title = getattr(chat, "title", None) or fallback_title
-    chat_type = getattr(chat, "type", None) or "supergroup"
+    chat_type = getattr(chat, "type", None) or inferred_type
+    migrated_to = getattr(chat, "migrate_to_chat_id", None)
+    if isinstance(migrated_to, int) and not isinstance(migrated_to, bool) and migrated_to < 0:
+        try:
+            await db.upsert_bot_chat(
+                conn=conn,
+                chat_id=chat_id,
+                chat_type=chat_type,
+                title=title,
+                is_active=False,
+            )
+        except Exception:
+            pass
+        return {
+            "chat_id": chat_id,
+            "title": title,
+            "link": None,
+            "link_note": f"Grup migrasi ke supergroup ({migrated_to}); ID lama dinonaktifkan",
+            "still_active": False,
+        }
+
     if chat_type in ("group", "supergroup") and getattr(chat, "title", None) and chat.title != cached_title:
         try:
             await db.upsert_bot_chat(
