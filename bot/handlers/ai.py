@@ -1092,7 +1092,7 @@ async def _stream_gemini_sse(
                     }
                 }
             )
-        turn_contents.append({"role": "function", "parts": fn_response_parts})
+        turn_contents.append({"role": "user", "parts": fn_response_parts})
 
 
 async def _safe_edit(msg: Message, html_text: str, *, plain_fallback: str | None = None) -> None:

@@ -339,7 +339,7 @@ async def test_gemini_tool_roundtrip_preserves_thought_signature():
         fn_turn = second_contents[-1]
         assert model_turn["role"] == "model"
         assert model_turn["parts"][0]["thoughtSignature"] == "SIG_XYZ_123"
-        assert fn_turn["role"] == "function"
+        assert fn_turn["role"] == "user"
         assert "Pengembangan SDM" in json.dumps(fn_turn["parts"][0]["functionResponse"])
     finally:
         await conn.close()
