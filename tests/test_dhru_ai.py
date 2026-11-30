@@ -576,3 +576,69 @@ async def test_batch_member_lookup_and_reply_mention_extraction():
     assert parsed.amount == 150
     assert parsed.mention_usernames == ["arya_u", "sekar_u"]
     assert parsed.description == "Yatra 12"
+
+
+@pytest.mark.asyncio
+async def test_reply_sender_identity_and_tg_first_name_lookup():
+    # 1. Reply to text message includes sender full_name & @username
+    upd_iq = _make_update("/ai dia siapa", user_id=99999, chat_type="supergroup", chat_id=-100999, reply_text="halo guys")
+    iq_user = MagicMock(spec=User)
+    iq_user.id = 777111
+    iq_user.is_bot = False
+    iq_user.first_name = "Qal"
+    iq_user.last_name = None
+    iq_user.full_name = "Qal"
+    iq_user.username = "iqalla_u"
+    upd_iq.message.reply_to_message.from_user = iq_user
+
+    extracted = ai._extract_prompt(upd_iq, bot_id=888000)
+    assert "Pengirim pesan yang dibalas: Qal (@iqalla_u)" in extracted
+    assert "Isi pesan yang dibalas:\nhalo guys" in extracted
+    assert "777111" not in extracted  # do not leak technical ID
+    assert "Pertanyaan:\ndia siapa" in extracted
+
+    # 2. Reply to media-only (no text/caption) message still captures sender
+    upd_media = _make_update("/ai ini siapa", user_id=99999, chat_type="supergroup", chat_id=-100999, reply_text="")
+    upd_media.message.reply_to_message.from_user = iq_user
+    extracted_media = ai._extract_prompt(upd_media, bot_id=888000)
+    assert "Pengirim pesan yang dibalas: Qal (@iqalla_u)" in extracted_media
+    assert "(media/non-teks)" in extracted_media
+
+    # 3. Empty /ai on media-only message returns "" (shows help instead of querying AI)
+    upd_empty = _make_update("/ai", user_id=99999, chat_type="supergroup", chat_id=-100999, reply_text="")
+    upd_empty.message.reply_to_message.from_user = iq_user
+    assert ai._extract_prompt(upd_empty, bot_id=888000) == ""
+
+    # 4. Reply to bot message marks [bot]
+    upd_bot = _make_update("/ai lanjutkan", user_id=99999, reply_text="Julian Luca adalah Shishya.")
+    bot_user = MagicMock(spec=User)
+    bot_user.id = 888000
+    bot_user.is_bot = True
+    bot_user.first_name = "Dhruva Bot"
+    bot_user.last_name = None
+    bot_user.full_name = "Dhruva Bot"
+    bot_user.username = "dhruva_bot"
+    upd_bot.message.reply_to_message.from_user = bot_user
+    extracted_bot = ai._extract_prompt(upd_bot, bot_id=888000)
+    assert "Pengirim pesan yang dibalas: Dhruva Bot (@dhruva_bot) [bot]" in extracted_bot
+
+    # 5. lookup_dhruva_member finds user by Telegram first_name even when full_name differs
+    conn = _MemoryAsyncConn()
+    try:
+        await conn.execute(
+            "INSERT INTO users (telegram_id, username, first_name, role, profile_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (777111, None, "Qal", ROLE_STUDENT, json.dumps({"full_name": "Iqalla Wijaya"}), 1.0, 1.0),
+        )
+        await conn.commit()
+        res = await ai._execute_tool(
+            "lookup_dhruva_member",
+            {"query": "Qal"},
+            conn=conn,
+            db=Database(),
+            uid=99999,
+        )
+        assert res["jumlah"] == 1
+        assert res["hasil"][0]["nama"] == "Iqalla Wijaya"
+        assert "_tg_first_name" not in res["hasil"][0]
+    finally:
+        await conn.close()

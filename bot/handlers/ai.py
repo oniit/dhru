@@ -288,7 +288,8 @@ def _build_system_prompt(chat_type: str, *, uid: int | None = None) -> str:
             f"{rule2}\n"
             "3. Data warga/peringkat/presensi/jabatan/profil WAJIB pakai tool; jangan mengarang.\n"
             f"{rule4}\n"
-            f"{rule5}"
+            f"{rule5}\n"
+            "6. Bila ada 'Pengirim pesan yang dibalas' (bukan [bot]) dan penanya memakai kata ganti ('dia', 'ini', 'orang ini'), rujuk pengirim pesan yang dibalas itu (bukan subjek giliran obrolan sebelumnya)."
         ),
         _build_choices_summary(),
     ]
@@ -430,6 +431,8 @@ async def _get_cached_directory(conn: Any) -> list[dict[str, Any]]:
             str(r["role"] or ROLE_PUBLIC),
             prof,
         )
+        if r["first_name"]:
+            entry["_tg_first_name"] = str(r["first_name"])
         directory.append(entry)
     return _cache_set("directory", directory, DIRECTORY_CACHE_TTL_SEC)
 
@@ -654,6 +657,7 @@ def _search_directory_single(
         if tokens:
             haystack_parts = [
                 str(item.get("nama") or ""),
+                str(item.get("_tg_first_name") or ""),
                 str(item.get("muse") or ""),
                 str(item.get("username") or "").lstrip("@"),
                 str(item.get("peran") or ""),
@@ -667,7 +671,7 @@ def _search_directory_single(
             haystack = _fold_text(" | ".join(haystack_parts))
             if not all(tok in haystack for tok in tokens):
                 continue
-        clean_item = {k: v for k, v in item.items() if k != "role_code"}
+        clean_item = {k: v for k, v in item.items() if k != "role_code" and not k.startswith("_")}
         matches.append(clean_item)
         if len(matches) >= limit:
             break
@@ -1180,7 +1184,41 @@ def _extract_reply_mention_hints(reply_msg: Message) -> str:
     return "\n".join(hints[:30])
 
 
-def _extract_prompt(update: Update) -> str:
+def _extract_reply_sender_label(reply_msg: Message, *, bot_id: int | None = None) -> str:
+    """Ambil identitas aman (nama & @username, tanpa ID teknis) dari pengirim pesan yang dibalas."""
+    sender = getattr(reply_msg, "from_user", None)
+    if sender is not None:
+        s_id = getattr(sender, "id", None)
+        is_bot = getattr(sender, "is_bot", False) is True
+        uname = getattr(sender, "username", None)
+        fname = getattr(sender, "first_name", None)
+        lname = getattr(sender, "last_name", None)
+        full = getattr(sender, "full_name", None)
+        name_parts = [x.strip() for x in (fname, lname) if isinstance(x, str) and x.strip()]
+        display = (
+            full.strip()
+            if isinstance(full, str) and full.strip()
+            else (" ".join(name_parts) if name_parts else "")
+        )
+        uname_str = f"@{uname.strip().lstrip('@')}" if isinstance(uname, str) and uname.strip() else ""
+        if display or uname_str:
+            label = f"{display} ({uname_str})" if (display and uname_str) else (display or uname_str)
+            if is_bot or (isinstance(bot_id, int) and isinstance(s_id, int) and s_id == bot_id):
+                return f"{label} [bot]"
+            return label
+
+    sender_chat = getattr(reply_msg, "sender_chat", None)
+    if sender_chat is not None:
+        title = getattr(sender_chat, "title", None)
+        uname = getattr(sender_chat, "username", None)
+        t_str = title.strip() if isinstance(title, str) and title.strip() else ""
+        u_str = f"@{uname.strip().lstrip('@')}" if isinstance(uname, str) and uname.strip() else ""
+        if t_str or u_str:
+            return f"{t_str} ({u_str})" if (t_str and u_str) else (t_str or u_str)
+    return ""
+
+
+def _extract_prompt(update: Update, *, bot_id: int | None = None) -> str:
     msg = update.message
     if not msg:
         return ""
@@ -1190,14 +1228,24 @@ def _extract_prompt(update: Update) -> str:
 
     reply_text = ""
     mention_hints = ""
+    sender_label = ""
     if msg.reply_to_message:
         reply_text = (msg.reply_to_message.text or msg.reply_to_message.caption or "").strip()
         mention_hints = _extract_reply_mention_hints(msg.reply_to_message)
+        sender_label = _extract_reply_sender_label(msg.reply_to_message, bot_id=bot_id)
 
-    if reply_text and mention_hints:
-        reply_block = f"{reply_text[:3600]}\n\n[Mention terdeteksi]\n{mention_hints}"
-    else:
-        reply_block = reply_text[:4000]
+    reply_sections: list[str] = []
+    if sender_label and (reply_text or user_query):
+        reply_sections.append(f"Pengirim pesan yang dibalas: {sender_label}")
+    if reply_text:
+        body = reply_text[:3500] if (mention_hints or sender_label) else reply_text[:4000]
+        reply_sections.append(f"Isi pesan yang dibalas:\n{body}" if sender_label else body)
+    elif sender_label and user_query:
+        reply_sections.append("Isi pesan yang dibalas: (media/non-teks)")
+    if mention_hints:
+        reply_sections.append(f"[Mention terdeteksi]\n{mention_hints}")
+
+    reply_block = "\n".join(reply_sections).strip()
 
     if reply_block and user_query:
         return f"Konteks pesan yang dibalas:\n{reply_block}\n\nPertanyaan:\n{user_query}"
@@ -1247,7 +1295,9 @@ async def cmd_ai(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
         return
 
-    prompt = _extract_prompt(update)
+    raw_bot_id = getattr(getattr(context, "bot", None), "id", None)
+    bot_id = raw_bot_id if isinstance(raw_bot_id, int) else None
+    prompt = _extract_prompt(update, bot_id=bot_id)
     if not prompt:
         await update.message.reply_text(
             "💡 <b>Cara pakai Tanya-Jawab Dhruva (/ai):</b>\n"
