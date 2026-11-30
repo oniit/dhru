@@ -410,14 +410,16 @@ def test_cmd_pfp_range_different_channels(test_db):
 def test_cmd_pfp_range_exceeds_max(test_db):
     db, conn, raw = test_db
     update = MagicMock()
-    update.effective_message.reply_text = AsyncMock()
+    status_msg = AsyncMock()
+    update.effective_message.reply_text = AsyncMock(return_value=status_msg)
     context = MagicMock()
     context.args = ["https://t.me/channel1/1", "to", "https://t.me/channel1/105"]
     context.application.bot_data = {"db": db, "conn": conn}
 
-    with patch("bot.handlers.pfp.KEEP_CH_ID", -1004387877391):
+    with patch("bot.handlers.pfp.KEEP_CH_ID", -1004387877391), \
+         patch("bot.handlers.pfp._scan_range_via_userbot_ipc", AsyncMock(return_value=([], True, None))):
         run_sync(pfp.cmd_pfp(update, context))
-        sent = update.effective_message.reply_text.call_args[0][0]
+        sent = status_msg.edit_text.call_args[0][0]
         assert "Rentang forward maksimal adalah <b>100 post</b>" in sent
 
 

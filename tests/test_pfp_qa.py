@@ -289,12 +289,14 @@ def test_qa_boundary_100_posts(qa_db):
         run_sync(pfp.cmd_pfp(update, context))
         assert "Berhasil mem-forward <b>100</b> dari <b>100</b> post" in status_msg.edit_text.call_args[0][0]
 
-    # 101 posts: rejected
+    # >100 active posts: rejected after userbot range scan
     update.effective_message.reply_text.reset_mock()
+    status_msg.edit_text.reset_mock()
     context.args = ["https://t.me/ch1/1", "to", "https://t.me/ch1/101"]
-    with patch("bot.handlers.pfp.KEEP_CH_ID", -1009999999999):
+    with patch("bot.handlers.pfp.KEEP_CH_ID", -1009999999999), \
+         patch("bot.handlers.pfp._scan_range_via_userbot_ipc", AsyncMock(return_value=([], True, None))):
         run_sync(pfp.cmd_pfp(update, context))
-        sent = update.effective_message.reply_text.call_args[0][0]
+        sent = status_msg.edit_text.call_args[0][0]
         assert "Rentang forward maksimal adalah <b>100 post</b>" in sent
 
 

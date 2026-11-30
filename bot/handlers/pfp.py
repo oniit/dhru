@@ -152,18 +152,32 @@ def _row_val(row, key: str, default=None):
 
 
 async def _forward_via_userbot_ipc(
-    conn, db: Database, from_chat: str | int, start_id: int, end_id: int, timeout: float | None = None
+    conn,
+    db: Database,
+    from_chat: str | int,
+    start_id: int,
+    end_id: int,
+    timeout: float | None = None,
+    *,
+    message_ids: list[int] | None = None,
 ) -> int:
     """Fallback mem-forward pesan menggunakan userbot (checker.py) via IPC."""
     if not conn or not db:
         return 0
-    if timeout is None:
+    if message_ids is not None:
+        clean_ids = sorted(set(int(x) for x in message_ids))
+        if not clean_ids:
+            return 0
+        action_str = f"FORWARD_IDS:{from_chat}:{','.join(str(x) for x in clean_ids)}"
+        span = len(clean_ids)
+    else:
+        action_str = f"FORWARD:{from_chat}:{start_id}:{end_id}"
         span = max(0, end_id - start_id)
+
+    if timeout is None:
         timeout = min(90.0, max(25.0, 25.0 + span * 0.5))
     try:
-        req_id = await db.create_userbot_request(
-            conn, "0", f"FORWARD:{from_chat}:{start_id}:{end_id}"
-        )
+        req_id = await db.create_userbot_request(conn, "0", action_str)
         start_time = time.monotonic()
         # Polling setiap 1.0 detik hingga timeout (menjaga efisiensi kuota Turso)
         while time.monotonic() - start_time < timeout:
@@ -187,6 +201,47 @@ async def _forward_via_userbot_ipc(
     return 0
 
 
+async def _scan_range_via_userbot_ipc(
+    conn,
+    db: Database,
+    from_chat: str | int,
+    start_id: int,
+    end_id: int,
+    timeout: float = 20.0,
+) -> tuple[list[int], bool, str | None]:
+    """Pindai daftar message_id yang benar-benar ada dalam rentang lebar via userbot (checker.py)."""
+    if not conn or not db:
+        return [], False, "Database tidak terhubung"
+    try:
+        req_id = await db.create_userbot_request(
+            conn, "0", f"SCAN_RANGE:{from_chat}:{start_id}:{end_id}"
+        )
+        start_time = time.monotonic()
+        while time.monotonic() - start_time < timeout:
+            await asyncio.sleep(1.0)
+            req_row = await db.get_userbot_request(conn, req_id)
+            if not req_row:
+                continue
+            status = _row_val(req_row, "status")
+            if status == "DONE":
+                res_raw = _row_val(req_row, "result", "{}") or "{}"
+                try:
+                    res = json.loads(res_raw)
+                except Exception:
+                    return [], False, "Respons userbot tidak valid"
+                raw_ids = res.get("ids") or []
+                ids = sorted(set(int(x) for x in raw_ids))
+                exceeded = bool(res.get("exceeded", False)) or len(ids) > 100
+                return ([] if exceeded else ids), exceeded, None
+            if status == "ERROR":
+                err_txt = str(_row_val(req_row, "result") or "Error tidak diketahui")
+                return [], False, err_txt
+        return [], False, "Waktu tunggu habis (userbot checker tidak merespons)"
+    except Exception as e:
+        log.warning("Gagal scan range via userbot IPC: %s", e)
+        return [], False, str(e)
+
+
 async def forward_posts_to_keep(
     bot,
     conn,
@@ -195,32 +250,47 @@ async def forward_posts_to_keep(
     from_chat: str | int,
     start_id: int,
     end_id: int,
+    *,
+    message_ids: list[int] | None = None,
 ) -> tuple[int, str | None]:
     """
     Mem-forward postingan dari channel ke KEEP_CH_ID.
-    Mendukung pesan tunggal atau rentang pesan.
+    Mendukung pesan tunggal, rentang pesan, maupun daftar message_id eksplisit.
     Returns: (forwarded_count, error_msg)
     """
-    if start_id == end_id:
+    explicit_ids = message_ids is not None
+    if explicit_ids:
+        all_ids = sorted(set(int(x) for x in (message_ids or [])))
+        if not all_ids:
+            return 0, "Tidak ada pesan untuk diforward."
+    else:
+        all_ids = list(range(start_id, end_id + 1))
+
+    if len(all_ids) == 1:
+        single_id = all_ids[0]
         try:
             await bot.forward_message(
                 chat_id=keep_ch_id,
                 from_chat_id=from_chat,
-                message_id=start_id,
+                message_id=single_id,
             )
             return 1, None
         except Exception as e:
             err_str = str(e)
-            log.warning("Bot single forward failed for %s:%s: %s", from_chat, start_id, err_str)
+            log.warning("Bot single forward failed for %s:%s: %s", from_chat, single_id, err_str)
             if conn and db:
-                ipc_count = await _forward_via_userbot_ipc(
-                    conn, db, from_chat, start_id, end_id
-                )
+                if explicit_ids:
+                    ipc_count = await _forward_via_userbot_ipc(
+                        conn, db, from_chat, start_id, end_id, message_ids=all_ids
+                    )
+                else:
+                    ipc_count = await _forward_via_userbot_ipc(
+                        conn, db, from_chat, start_id, end_id
+                    )
                 if ipc_count > 0:
                     return ipc_count, None
             return 0, err_str
 
-    all_ids = list(range(start_id, end_id + 1))
     forwarded_count = 0
 
     try:
@@ -263,7 +333,12 @@ async def forward_posts_to_keep(
                     break
 
     if forwarded_count == 0 and conn and db:
-        ipc_count = await _forward_via_userbot_ipc(conn, db, from_chat, start_id, end_id)
+        if explicit_ids:
+            ipc_count = await _forward_via_userbot_ipc(
+                conn, db, from_chat, start_id, end_id, message_ids=all_ids
+            )
+        else:
+            ipc_count = await _forward_via_userbot_ipc(conn, db, from_chat, start_id, end_id)
         if ipc_count > 0:
             return ipc_count, None
 
@@ -287,7 +362,7 @@ def get_pfp_tutorial_text(is_user_owner: bool) -> tuple[str, InlineKeyboardMarku
         "<b>Catatan:</b>\n"
         "• Setiap 1 post yang berhasil diforward otomatis mendapatkan <b>+1 Agra</b>.\n"
         "• Tautan awal dan akhir harus berasal dari channel yang sama.\n"
-        "• Maksimal forward 100 post dalam sekali perintah.\n"
+        "• Maksimal forward 100 post aktif dalam sekali perintah (jika selisih ID &gt; 100 karena banyak post terhapus, bot otomatis menyaring post yang masih ada).\n"
         "• Mendukung link publik (<code>t.me/channel/123</code>) dan privat (<code>t.me/c/12345/123</code>).\n"
         "• Mendukung <b>Akun Kerja</b>: jika akun ini ditautkan lewat <code>/link_kerja</code>, reward Agra & log <code>/pfp</code> otomatis masuk ke Akun Utama."
     )
@@ -674,14 +749,6 @@ async def cmd_pfp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         start_id = min(parsed1[1], parsed2[1])
         end_id = max(parsed1[1], parsed2[1])
         total_requested = end_id - start_id + 1
-
-        if total_requested > 100:
-            await update.effective_message.reply_text(
-                f"❌ Rentang forward maksimal adalah <b>100 post</b> sekaligus.\n"
-                f"Rentang yang diminta: <b>{total_requested} post</b>.",
-                parse_mode="HTML",
-            )
-            return
     else:
         await update.effective_message.reply_text(
             "❌ Format perintah tidak dikenali.\nKetik <code>/pfp</code> untuk melihat panduan.",
@@ -776,24 +843,102 @@ async def cmd_pfp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             except Exception as dup_e:
                 log.debug("Melewati cek duplikasi pfp_logs: %s", dup_e)
 
+        target_message_ids: list[int] | None = None
+        expected_post_count = total_requested
         status_msg = None
-        try:
-            status_msg = await update.effective_message.reply_text(
-                f"⏳ <i>Sedang mem-forward {total_requested} pesan ke channel penyimpanan...</i>",
-                parse_mode="HTML",
-            )
-        except Exception as e:
-            log.warning("Gagal mengirim pesan status awal /pfp: %s", e)
 
-        forwarded_count, err = await forward_posts_to_keep(
-            context.bot,
-            conn,
-            db,
-            KEEP_CH_ID,
-            channel_id,
-            start_id,
-            end_id,
-        )
+        if total_requested > 100:
+            try:
+                status_msg = await update.effective_message.reply_text(
+                    f"⏳ <i>Rentang ID berjarak {total_requested} (&gt; 100), memeriksa post aktif di channel…</i>",
+                    parse_mode="HTML",
+                )
+            except Exception as e:
+                log.warning("Gagal mengirim pesan status awal /pfp: %s", e)
+
+            scanned_ids, exceeded, scan_err = await _scan_range_via_userbot_ipc(
+                conn, db, channel_id, start_id, end_id
+            )
+            if scan_err:
+                fail_scan = (
+                    f"❌ Rentang ID berjarak <b>{total_requested}</b> (&gt; 100) dan gagal memindai post aktif "
+                    f"via userbot (<code>{html.escape(scan_err)}</code>).\n"
+                    "Pastikan channel bersifat publik atau dapat diakses userbot, atau bagi perintah menjadi rentang ID ≤ 100."
+                )
+                if status_msg:
+                    try:
+                        await status_msg.edit_text(fail_scan, parse_mode="HTML")
+                    except Exception:
+                        await update.effective_message.reply_text(fail_scan, parse_mode="HTML")
+                else:
+                    await update.effective_message.reply_text(fail_scan, parse_mode="HTML")
+                return
+
+            if exceeded or len(scanned_ids) > 100:
+                exceed_msg = (
+                    "❌ Rentang forward maksimal adalah <b>100 post</b> sekaligus.\n"
+                    "Ditemukan lebih dari <b>100 post aktif</b> dalam rentang tersebut."
+                )
+                if status_msg:
+                    try:
+                        await status_msg.edit_text(exceed_msg, parse_mode="HTML")
+                    except Exception:
+                        await update.effective_message.reply_text(exceed_msg, parse_mode="HTML")
+                else:
+                    await update.effective_message.reply_text(exceed_msg, parse_mode="HTML")
+                return
+
+            if not scanned_ids:
+                empty_msg = "ℹ️ Tidak ditemukan postingan aktif pada rentang tautan tersebut."
+                if status_msg:
+                    try:
+                        await status_msg.edit_text(empty_msg, parse_mode="HTML")
+                    except Exception:
+                        await update.effective_message.reply_text(empty_msg, parse_mode="HTML")
+                else:
+                    await update.effective_message.reply_text(empty_msg, parse_mode="HTML")
+                return
+
+            target_message_ids = scanned_ids
+            expected_post_count = len(scanned_ids)
+            if status_msg:
+                try:
+                    await status_msg.edit_text(
+                        f"⏳ <i>Ditemukan {expected_post_count} post aktif. Sedang mem-forward ke channel penyimpanan...</i>",
+                        parse_mode="HTML",
+                    )
+                except Exception:
+                    pass
+        else:
+            try:
+                status_msg = await update.effective_message.reply_text(
+                    f"⏳ <i>Sedang mem-forward {total_requested} pesan ke channel penyimpanan...</i>",
+                    parse_mode="HTML",
+                )
+            except Exception as e:
+                log.warning("Gagal mengirim pesan status awal /pfp: %s", e)
+
+        if target_message_ids is not None:
+            forwarded_count, err = await forward_posts_to_keep(
+                context.bot,
+                conn,
+                db,
+                KEEP_CH_ID,
+                channel_id,
+                start_id,
+                end_id,
+                message_ids=target_message_ids,
+            )
+        else:
+            forwarded_count, err = await forward_posts_to_keep(
+                context.bot,
+                conn,
+                db,
+                KEEP_CH_ID,
+                channel_id,
+                start_id,
+                end_id,
+            )
 
         if forwarded_count > 0:
             agra_added = False
@@ -847,11 +992,11 @@ async def cmd_pfp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                     agra_note = "\n<i>⚠️ Catatan: Poin Agra gagal dicatat (pastikan Akun Utama sudah /start bot).</i>"
                 else:
                     agra_note = "\n<i>⚠️ Catatan: Poin Agra gagal dicatat (pastikan akun sudah /start bot).</i>"
-            if total_requested == 1:
+            if expected_post_count == 1 and total_requested == 1:
                 reply_text = f"✅ <b>1 post</b> berhasil diforward ke channel penyimpanan.{agra_note}"
             else:
                 reply_text = (
-                    f"✅ Berhasil mem-forward <b>{forwarded_count}</b> dari <b>{total_requested}</b> "
+                    f"✅ Berhasil mem-forward <b>{forwarded_count}</b> dari <b>{expected_post_count}</b> "
                     f"post ke channel penyimpanan.{agra_note}"
                 )
             if status_msg:

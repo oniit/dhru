@@ -61,6 +61,114 @@ if BACKUP_CH_ID:
                                     except Exception as e:
                                         log.error(f"Failed to edit message {m.id}: {e}")
 
+def _parse_from_chat(raw: str):
+    val = (raw or "").strip()
+    if val.startswith("-") and val[1:].isdigit():
+        return int(val)
+    if val.isdigit():
+        return int(val)
+    return val
+
+
+async def _scan_range_ids_with_userbot(
+    app_client,
+    from_chat,
+    start_id: int,
+    end_id: int,
+    *,
+    max_posts: int = 100,
+) -> dict:
+    """Pindai ID post non-service yang eksis dalam rentang [start_id, end_id] via get_chat_history."""
+    ids: list[int] = []
+    exceeded = False
+    fetch_limit = max_posts + 50
+    async for msg in app_client.get_chat_history(
+        from_chat,
+        offset_id=end_id + 1,
+        limit=fetch_limit,
+    ):
+        mid = int(msg.id)
+        if mid > end_id:
+            continue
+        if mid < start_id:
+            break
+        if getattr(msg, "service", None):
+            continue
+        ids.append(mid)
+        if len(ids) > max_posts:
+            exceeded = True
+            break
+    if exceeded:
+        return {"ids": [], "exceeded": True}
+    ids.sort()
+    return {"ids": ids, "exceeded": False}
+
+
+async def _forward_ids_with_userbot(
+    app_client,
+    target_keep: int,
+    from_chat,
+    m_ids: list[int],
+) -> int:
+    """Forward daftar message ID melalui userbot dengan chunking & fallback satuan."""
+    fwd_count = 0
+    chunk_size = 100
+    for i in range(0, len(m_ids), chunk_size):
+        chunk = m_ids[i : i + chunk_size]
+        try:
+            res = await app_client.forward_messages(
+                chat_id=target_keep,
+                from_chat_id=from_chat,
+                message_ids=chunk,
+            )
+            if isinstance(res, list):
+                fwd_count += len(res)
+            elif res is not None:
+                fwd_count += 1
+        except Exception as fe:
+            fe_str = str(fe).lower()
+            log.warning(f"Batch forward failed via userbot ({fe}), falling back to single")
+            fatal = any(
+                k in fe_str
+                for k in (
+                    "channel_private",
+                    "chat_admin_required",
+                    "peer_id_invalid",
+                    "username_not_occupied",
+                    "chat_forbidden",
+                )
+            )
+            if fatal:
+                log.warning(f"Userbot tidak memiliki izin akses ke {from_chat}: {fe}")
+                break
+            for mid in chunk:
+                try:
+                    await app_client.forward_messages(
+                        chat_id=target_keep,
+                        from_chat_id=from_chat,
+                        message_ids=[mid],
+                    )
+                    fwd_count += 1
+                    await asyncio.sleep(0.15)
+                except Exception as se:
+                    se_str = str(se).lower()
+                    if any(
+                        k in se_str
+                        for k in (
+                            "channel_private",
+                            "chat_admin_required",
+                            "peer_id_invalid",
+                            "username_not_occupied",
+                            "chat_forbidden",
+                        )
+                    ):
+                        break
+                    log.debug(f"Userbot skip message {mid}: {se}")
+        if i + chunk_size < len(m_ids):
+            await asyncio.sleep(1)
+    return fwd_count
+
+
 async def process_userbot_requests(conn):
     import json
     try:
@@ -71,8 +179,17 @@ async def process_userbot_requests(conn):
             chat_id = row["chat_id"]
             action = row["action"]
 
-            # Batas kedaluwarsa: 120 detik untuk FORWARD / KEEP_TO_POST, 30 detik untuk lainnya
-            max_age = 120 if (action.startswith("FORWARD:") or action.startswith("KEEP_TO_POST")) else 30
+            # Batas kedaluwarsa: 120 detik untuk FORWARD / SCAN_RANGE / KEEP_TO_POST, 30 detik untuk lainnya
+            max_age = (
+                120
+                if (
+                    action.startswith("FORWARD:")
+                    or action.startswith("FORWARD_IDS:")
+                    or action.startswith("SCAN_RANGE:")
+                    or action.startswith("KEEP_TO_POST")
+                )
+                else 30
+            )
             if time.time() - row["created_at"] > max_age:
                 await conn.execute(
                     "UPDATE userbot_requests SET status = 'ERROR', result = 'EXPIRED', updated_at = ? WHERE id = ? AND status = 'PENDING'",
@@ -190,71 +307,81 @@ async def process_userbot_requests(conn):
                         (str(e), time.time(), req_id),
                     )
                     await conn.commit()
+            elif action.startswith("SCAN_RANGE:"):
+                # format: SCAN_RANGE:<from_chat>:<start_id>:<end_id>
+                try:
+                    parts = action.split(":")
+                    if len(parts) < 4:
+                        raise ValueError(f"Malformed SCAN_RANGE action: expected 4+ parts, got {len(parts)}")
+                    from_chat = _parse_from_chat(parts[1])
+                    p2, p3 = int(parts[2]), int(parts[3])
+                    start_id = min(p2, p3)
+                    end_id = max(p2, p3)
+                    scan_res = await _scan_range_ids_with_userbot(app, from_chat, start_id, end_id)
+                    await conn.execute(
+                        "UPDATE userbot_requests SET status = 'DONE', result = ?, updated_at = ? WHERE id = ?",
+                        (json.dumps(scan_res), time.time(), req_id),
+                    )
+                    await conn.commit()
+                    log.info(
+                        f"Userbot SCAN_RANGE req {req_id} done: count={len(scan_res['ids'])}, exceeded={scan_res['exceeded']}"
+                    )
+                except Exception as e:
+                    log.error(f"Error in userbot SCAN_RANGE: {e}")
+                    await conn.execute(
+                        "UPDATE userbot_requests SET status = 'ERROR', result = ?, updated_at = ? WHERE id = ?",
+                        (str(e), time.time(), req_id),
+                    )
+                    await conn.commit()
+            elif action.startswith("FORWARD_IDS:"):
+                # format: FORWARD_IDS:<from_chat>:<id1,id2,...>
+                try:
+                    parts = action.split(":", 2)
+                    if len(parts) < 3:
+                        raise ValueError(f"Malformed FORWARD_IDS action: expected 3 parts, got {len(parts)}")
+                    from_chat = _parse_from_chat(parts[1])
+                    m_ids = sorted(set(int(x.strip()) for x in parts[2].split(",") if x.strip()))
+                    target_keep = KEEP_CH_ID or int(os.getenv("KEEP_CH_ID", "0"))
+                    if not target_keep:
+                        raise ValueError("KEEP_CH_ID belum dikonfigurasi di checker")
+                    fwd_count = await _forward_ids_with_userbot(app, target_keep, from_chat, m_ids)
+                    await conn.execute(
+                        "UPDATE userbot_requests SET status = 'DONE', result = ?, updated_at = ? WHERE id = ?",
+                        (json.dumps({"forwarded": fwd_count}), time.time(), req_id),
+                    )
+                    await conn.commit()
+                    log.info(f"Userbot forwarded {fwd_count} explicit IDs for req {req_id}")
+                except Exception as e:
+                    log.error(f"Error in userbot FORWARD_IDS: {e}")
+                    await conn.execute(
+                        "UPDATE userbot_requests SET status = 'ERROR', result = ?, updated_at = ? WHERE id = ?",
+                        (str(e), time.time(), req_id),
+                    )
+                    await conn.commit()
             elif action.startswith("FORWARD:"):
                 # format: FORWARD:<from_chat>:<start_id>:<end_id>
                 try:
                     parts = action.split(":")
                     if len(parts) < 4:
                         raise ValueError(f"Malformed FORWARD action: expected 4+ parts, got {len(parts)}")
-                    if len(parts) >= 4:
-                        from_chat = parts[1]
-                        if from_chat.startswith("-") and from_chat[1:].isdigit():
-                            from_chat = int(from_chat)
-                        elif from_chat.isdigit():
-                            from_chat = int(from_chat)
-                        p2, p3 = int(parts[2]), int(parts[3])
-                        start_id = min(p2, p3)
-                        end_id = max(p2, p3)
-                        m_ids = list(range(start_id, end_id + 1))
+                    from_chat = _parse_from_chat(parts[1])
+                    p2, p3 = int(parts[2]), int(parts[3])
+                    start_id = min(p2, p3)
+                    end_id = max(p2, p3)
+                    m_ids = list(range(start_id, end_id + 1))
 
-                        target_keep = KEEP_CH_ID or int(os.getenv("KEEP_CH_ID", "0"))
-                        if not target_keep:
-                            raise ValueError("KEEP_CH_ID belum dikonfigurasi di checker")
+                    target_keep = KEEP_CH_ID or int(os.getenv("KEEP_CH_ID", "0"))
+                    if not target_keep:
+                        raise ValueError("KEEP_CH_ID belum dikonfigurasi di checker")
 
-                        fwd_count = 0
-                        chunk_size = 100
-                        for i in range(0, len(m_ids), chunk_size):
-                            chunk = m_ids[i:i + chunk_size]
-                            try:
-                                res = await app.forward_messages(
-                                    chat_id=target_keep,
-                                    from_chat_id=from_chat,
-                                    message_ids=chunk
-                                )
-                                if isinstance(res, list):
-                                    fwd_count += len(res)
-                                elif res is not None:
-                                    fwd_count += 1
-                            except Exception as fe:
-                                fe_str = str(fe).lower()
-                                log.warning(f"Batch forward failed via userbot ({fe}), falling back to single")
-                                fatal = any(k in fe_str for k in ("channel_private", "chat_admin_required", "peer_id_invalid", "username_not_occupied", "chat_forbidden"))
-                                if fatal:
-                                    log.warning(f"Userbot tidak memiliki izin akses ke {from_chat}: {fe}")
-                                    break
-                                for mid in chunk:
-                                    try:
-                                        await app.forward_messages(
-                                            chat_id=target_keep,
-                                            from_chat_id=from_chat,
-                                            message_ids=[mid]
-                                        )
-                                        fwd_count += 1
-                                        await asyncio.sleep(0.15)
-                                    except Exception as se:
-                                        se_str = str(se).lower()
-                                        if any(k in se_str for k in ("channel_private", "chat_admin_required", "peer_id_invalid", "username_not_occupied", "chat_forbidden")):
-                                            break
-                                        log.debug(f"Userbot skip message {mid}: {se}")
-                            if i + chunk_size < len(m_ids):
-                                await asyncio.sleep(1)
-                        result_json = json.dumps({"forwarded": fwd_count})
-                        await conn.execute(
-                            "UPDATE userbot_requests SET status = 'DONE', result = ?, updated_at = ? WHERE id = ?",
-                            (result_json, time.time(), req_id),
-                        )
-                        await conn.commit()
-                        log.info(f"Userbot forwarded {fwd_count} messages for req {req_id}")
+                    fwd_count = await _forward_ids_with_userbot(app, target_keep, from_chat, m_ids)
+                    result_json = json.dumps({"forwarded": fwd_count})
+                    await conn.execute(
+                        "UPDATE userbot_requests SET status = 'DONE', result = ?, updated_at = ? WHERE id = ?",
+                        (result_json, time.time(), req_id),
+                    )
+                    await conn.commit()
+                    log.info(f"Userbot forwarded {fwd_count} messages for req {req_id}")
                 except Exception as e:
                     log.error(f"Error in userbot FORWARD: {e}")
                     await conn.execute(
