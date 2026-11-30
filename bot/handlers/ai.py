@@ -73,7 +73,16 @@ ROLE_DISPLAY_MAP = {
 
 _CODE_BLOCK_RE = re.compile(r"```(?:[a-zA-Z0-9_+-]*\n)?(.*?)```", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
-_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
+_BULLET_STAR_RE = re.compile(r"^([ \t]*)\*[ \t]+", re.MULTILINE)
+_BOLD_ITALIC_RE = re.compile(r"\*\*\*(?!\s)([^\n]+?)(?<!\s)\*\*\*")
+_BOLD_LINE_RE = re.compile(r"\*\*([^\n]+?)\*\*")
+_BOLD_PARA_RE = re.compile(r"\*\*(?!\s)((?:[^\n*]|\*(?!\*)|\n(?!\n))+?)(?<!\s)\*\*")
+_BOLD_UNDERSCORE_RE = re.compile(r"(?<!\w)__(?!\s)([^\n_]+?)(?<!\s)__(?!\w)")
+_ITALIC_STAR_RE = re.compile(r"(?<![A-Za-z0-9_*])\*(?!\s)([^\*\n]+?)(?<!\s)\*(?![A-Za-z0-9_*])")
+_STRIKE_RE = re.compile(r"~~(?!\s)([^\n~]+?)(?<!\s)~~")
+_MD_LINK_RE = re.compile(r"\[([^\[\]\n]+)\]\((https?://[^\s()]+)\)")
+_HEADING_RE = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$", re.MULTILINE)
+_BLK_WRAPPED_TAG_RE = re.compile(r"<(?:b|i|s)>(\x00BLK\d+\x00)</(?:b|i|s)>")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 _DEVANAGARI_RE = re.compile(r"\s*[\u0900-\u097F]+")
 
@@ -906,32 +915,55 @@ async def _execute_tool(
 
 
 def format_ai_html(text: str) -> str:
-    """Konversi ringan Markdown (code block, inline code, bold) menjadi HTML Telegram yang aman."""
+    """Konversi Markdown (code block, inline code, bullet, heading, bold/italic/strike, link) menjadi HTML Telegram yang aman."""
     if not text:
         return ""
     text = text.replace("\x00", "")
-    placeholders: list[str] = []
+    blk_placeholders: list[str] = []
+    inl_placeholders: list[str] = []
 
-    def _stash(snippet: str) -> str:
-        idx = len(placeholders)
-        placeholders.append(snippet)
-        return f"\x00PH{idx}\x00"
-
-    def _repl_code_block(match: re.Match[str]) -> str:
+    def _stash_blk(match: re.Match[str]) -> str:
+        idx = len(blk_placeholders)
         body = html.escape(match.group(1).strip("\n"))
-        return _stash(f"<pre><code>{body}</code></pre>")
+        blk_placeholders.append(f"<pre><code>{body}</code></pre>")
+        return f"\x00BLK{idx}\x00"
 
-    def _repl_inline_code(match: re.Match[str]) -> str:
+    def _stash_inl(match: re.Match[str]) -> str:
+        idx = len(inl_placeholders)
         body = html.escape(match.group(1))
-        return _stash(f"<code>{body}</code>")
+        inl_placeholders.append(f"<code>{body}</code>")
+        return f"\x00INL{idx}\x00"
 
-    working = _CODE_BLOCK_RE.sub(_repl_code_block, text)
-    working = _INLINE_CODE_RE.sub(_repl_inline_code, working)
+    working = _CODE_BLOCK_RE.sub(_stash_blk, text)
+    working = _INLINE_CODE_RE.sub(_stash_inl, working)
     escaped = html.escape(working)
-    escaped = _BOLD_RE.sub(r"<b>\1</b>", escaped)
 
-    for idx, snippet in enumerate(placeholders):
-        escaped = escaped.replace(f"\x00PH{idx}\x00", snippet)
+    escaped = _BULLET_STAR_RE.sub(r"\1• ", escaped)
+    escaped = _BOLD_ITALIC_RE.sub(r"<b><i>\1</i></b>", escaped)
+    escaped = _BOLD_LINE_RE.sub(r"<b>\1</b>", escaped)
+    escaped = _BOLD_PARA_RE.sub(r"<b>\1</b>", escaped)
+    escaped = _BOLD_UNDERSCORE_RE.sub(r"<b>\1</b>", escaped)
+    escaped = _ITALIC_STAR_RE.sub(r"<i>\1</i>", escaped)
+    escaped = _STRIKE_RE.sub(r"<s>\1</s>", escaped)
+    escaped = _MD_LINK_RE.sub(r'<a href="\2">\1</a>', escaped)
+
+    def _repl_heading(match: re.Match[str]) -> str:
+        inner = match.group(1)
+        if "\x00BLK" in inner:
+            return inner
+        inner = re.sub(r"</?b>", "", inner)
+        return f"<b>{inner}</b>"
+
+    escaped = _HEADING_RE.sub(_repl_heading, escaped)
+
+    # Telegram menolak <pre> di dalam <b>/<i>/<s>
+    while _BLK_WRAPPED_TAG_RE.search(escaped):
+        escaped = _BLK_WRAPPED_TAG_RE.sub(r"\1", escaped)
+
+    for idx, snippet in enumerate(blk_placeholders):
+        escaped = escaped.replace(f"\x00BLK{idx}\x00", snippet)
+    for idx, snippet in enumerate(inl_placeholders):
+        escaped = escaped.replace(f"\x00INL{idx}\x00", snippet)
     return escaped
 
 
@@ -1111,6 +1143,7 @@ async def _safe_edit(msg: Message, html_text: str, *, plain_fallback: str | None
         except BadRequest as exc:
             if "message is not modified" in str(exc).lower():
                 return
+            log.warning("Gagal edit HTML /ai (%s), fallback plain text", exc)
             if plain_fallback and attempt == 0:
                 try:
                     await msg.edit_text(plain_fallback[:4000])

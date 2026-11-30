@@ -140,6 +140,34 @@ def test_format_ai_html_and_chunking():
         assert len(ai.format_ai_html(c)) <= 350
 
 
+def test_format_ai_html_markdown_variants():
+    sample = (
+        "### **Ringkasan Profil**\n"
+        "* **Nama:** Julian Luca\n"
+        "* *Catatan:* aktif & rajin\n"
+        "***Penting*** dan __Resmi__ serta ~~lama~~\n"
+        "**Baris satu\nbaris dua**\n"
+        "Hitung 2 * 3 * 4 dan nama_var__test\n"
+        "[Portal](https://t.me/DhruvaEkagra)\n"
+        "**```\n/add 10 @julian | Uji\n```**"
+    )
+    out = ai.format_ai_html(sample)
+    assert "<b>Ringkasan Profil</b>" in out
+    assert "<b><b>" not in out
+    assert "• <b>Nama:</b> Julian Luca" in out
+    assert "• <i>Catatan:</i> aktif &amp; rajin" in out
+    assert "<b><i>Penting</i></b> dan <b>Resmi</b> serta <s>lama</s>" in out
+    assert "<b>Baris satu\nbaris dua</b>" in out
+    assert "2 * 3 * 4" in out
+    assert "nama_var__test" in out
+    assert '<a href="https://t.me/DhruvaEkagra">Portal</a>' in out
+    assert "<b><pre>" not in out
+    assert "<pre><code>/add 10 @julian | Uji</code></pre>" in out
+    # Tidak ada bintang Markdown tersisa di luar perkalian 2 * 3 * 4
+    cleaned = out.replace("2 * 3 * 4", "")
+    assert "*" not in cleaned
+
+
 def test_load_dhruva_knowledge_and_system_prompt(tmp_path: Path):
     empty_md = tmp_path / "empty.md"
     empty_md.write_text("# Judul\n<!-- komentar saja -->\n## Bagian\n", encoding="utf-8")
