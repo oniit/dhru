@@ -340,9 +340,6 @@ async def on_private_message(update: Update, context: ContextTypes.DEFAULT_TYPE)
     text = raw_text.strip()
     
     if not step:
-        # Abaikan pesan owner dan admin agar tidak bocor ke grup petinggi
-        if row and row["role"] in ("owner", "admin"):
-            return
         if text.lower().startswith("/chat"):
             return
 
@@ -352,6 +349,10 @@ async def on_private_message(update: Update, context: ContextTypes.DEFAULT_TYPE)
             is_trigger = await check_and_execute_trigger(conn, update, context, text)
         except ImportError:
             pass
+
+        # Abaikan pesan non-trigger owner dan admin agar tidak bocor ke grup petinggi
+        if row and row["role"] in ("owner", "admin"):
+            return
             
         if not is_trigger and PETINGGI_GID:
             try:

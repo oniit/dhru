@@ -100,9 +100,10 @@ async def cmd_deltrigger(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 async def check_and_execute_trigger(conn, update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
     """Returns True if a trigger was executed."""
-    # check if admin is drafting a trigger
+    # check if admin is drafting a trigger in the same chat (PM)
     draft = context.user_data.get("trigger_draft")
-    if draft is not None:
+    chat_id = getattr(getattr(update, "effective_chat", None), "id", None)
+    if draft is not None and draft.get("chat_id") in (None, chat_id):
         raw_cmd = text.strip().lower()
         if raw_cmd in ("/cancel", "/trigger cancel", "batal"):
             context.user_data.pop("trigger_draft", None)
@@ -115,6 +116,9 @@ async def check_and_execute_trigger(conn, update: Update, context: ContextTypes.
         return True
         
     text_lower = text.strip().lower()
+    if not text_lower:
+        return False
+
     cur = await conn.execute("SELECT actions_json FROM triggers WHERE keyword = ?", (text_lower,))
     row = await cur.fetchone()
     if not row:
@@ -125,10 +129,10 @@ async def check_and_execute_trigger(conn, update: Update, context: ContextTypes.
         if not msg:
             continue
         try:
-            await update.message.reply_text(msg, parse_mode=None)
+            await update.message.reply_text(msg, parse_mode="HTML")
         except Exception:
             try:
-                await update.message.reply_text(html.escape(msg), parse_mode="HTML")
+                await update.message.reply_text(msg, parse_mode=None)
             except Exception:
                 pass
     return True
