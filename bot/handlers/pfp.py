@@ -347,20 +347,19 @@ async def forward_posts_to_keep(
 
 
 _PFP_TUTORIAL_TEXT = (
-    "📖 <b>Panduan Penggunaan Perintah /pfp</b>\n\n"
-    "Perintah <code>/pfp</code> dapat digunakan di private chat maupun grup "
-    "untuk mem-forward postingan dari channel Telegram ke channel penyimpanan (KEEP).\n\n"
+    "📖 <b>Panduan Penggunaan Perintah /pfp</b>\n"
+    "• Otomatis mem-forward postingan ke @DhruvaKeep.\n"
+    "• Otomatis <b>+1 Agra</b> tiap 1 post berhasil diforward.\n"
+    "• Dapat digunakan di private chat maupun grup.\n"
+    "• Mendukung <b>Akun Kerja</b>: taut lewat <code>/link_kerja</code> (reward & log masuk ke Akun Utama).\n\n"
     "<b>Format Perintah:</b>\n"
-    "1️⃣ <b>Forward 1 Post:</b>\n"
+    "1️⃣ <b>Forward 1 Post:</b> "
     "<code>/pfp &lt;link_post&gt;</code>\n"
     "<i>Contoh:</i> <code>/pfp https://t.me/namachannel/123</code>\n\n"
-    "2️⃣ <b>Forward Banyak Post (Rentang):</b>\n"
+    "2️⃣ <b>Forward Banyak Post (Rentang):</b> "
     "<code>/pfp &lt;link_awal&gt; to &lt;link_akhir&gt;</code>\n"
-    "<i>Contoh:</i> <code>/pfp https://t.me/namachannel/100 to https://t.me/namachannel/120</code>\n\n"
-    "<b>Catatan:</b>\n"
-    "• Setiap 1 post yang berhasil diforward otomatis dapat <b>+1 Agra</b>.\n"
-    "• Tautan awal dan akhir harus berasal dari channel yang sama.\n"
-    "• Mendukung <b>Akun Kerja</b>: tautkan lewat <code>/link_kerja</code> (reward & log masuk ke Akun Utama)."
+    "<i>Contoh:</i> <code>/pfp https://t.me/namachannel/100 to https://t.me/namachannel/120</code>\n"
+    "Tautan awal dan akhir harus berasal dari channel yang sama."
 )
 
 _PFP_OWNER_SUFFIX = (
