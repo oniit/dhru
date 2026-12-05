@@ -352,7 +352,7 @@ _PFP_TUTORIAL_TEXT = (
     "• Otomatis <b>+1 Agra</b> tiap 1 post berhasil diforward.\n"
     "• Dapat digunakan di private chat maupun grup.\n"
     "• Mendukung <b>Akun Kerja</b>: taut lewat <code>/link_kerja</code> (reward & log masuk ke Akun Utama).\n\n"
-    "<b>Format Perintah:</b>\n"
+    "<b>Format Perintah</b>\n"
     "1️⃣ <b>Forward 1 Post:</b> "
     "<code>/pfp &lt;link_post&gt;</code>\n"
     "<i>Contoh:</i> <code>/pfp https://t.me/namachannel/123</code>\n\n"
@@ -388,7 +388,7 @@ def get_pfp_tutorial_text(is_user_owner: bool) -> tuple[str, InlineKeyboardMarku
 
 def format_pfp_user_post_summary(today: int, total: int) -> str:
     """Hari ini (WIB) dan total post ter-forward. Tanpa riwayat harian."""
-    return f"📦 Rekapanmu hari ini: <b>{today}</b> | Total: <b>{total}</b>"
+    return f"📦 Rekapanmu hari ini: <b>{today}</b> (total: <b>{total}</b>)"
 
 
 async def get_pfp_user_post_summary(conn, db: Database | None, user_id: int) -> str:
