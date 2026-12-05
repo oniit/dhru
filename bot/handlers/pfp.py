@@ -363,10 +363,7 @@ _PFP_TUTORIAL_TEXT = (
 )
 
 _PFP_OWNER_SUFFIX = (
-    "👑 <b>Sub Menu Khusus Owner &amp; Admin:</b>\n"
-    "• <b>PFP Daily:</b> Rekap pengguna yang forward post hari ini beserta jumlahnya.\n"
-    "• <b>PFP Weekly:</b> Rekapan ringkas statistik forward 7 hari terakhir.\n"
-    "• <b>Post Keep (Manual):</b> Forward langsung postingan KEEP ke @DhruvaPoster & hapus dari penyimpanan (<code>/post_keep</code> atau <code>/pfp post</code>).\n"
+    "👑 <b>Post Keep (Manual):</b> Forward langsung postingan KEEP ke @DhruvaPoster & hapus dari penyimpanan (<code>/post_keep</code> atau <code>/pfp post</code>).\n"
     "<i>(Jadwal kloter otomatis: <b>15:00 WIB</b> dan <b>17:59 WIB</b>)</i>"
 )
 
@@ -391,7 +388,7 @@ def get_pfp_tutorial_text(is_user_owner: bool) -> tuple[str, InlineKeyboardMarku
 
 def format_pfp_user_post_summary(today: int, total: int) -> str:
     """Hari ini (WIB) dan total post ter-forward. Tanpa riwayat harian."""
-    return f"📦 <b>Rekapanmu:</b> Hari ini: <b>{today}</b> | Total: <b>{total}</b>"
+    return f"📦 Rekapanmu hari ini: <b>{today}</b> | Total: <b>{total}</b>"
 
 
 async def get_pfp_user_post_summary(conn, db: Database | None, user_id: int) -> str:
