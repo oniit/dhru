@@ -346,49 +346,104 @@ async def forward_posts_to_keep(
     return forwarded_count, err_msg
 
 
+_PFP_TUTORIAL_TEXT = (
+    "📖 <b>Panduan Penggunaan Perintah /pfp</b>\n\n"
+    "Perintah <code>/pfp</code> dapat digunakan di private chat maupun grup "
+    "untuk mem-forward postingan dari channel Telegram ke channel penyimpanan (KEEP).\n\n"
+    "<b>Format Perintah:</b>\n"
+    "1️⃣ <b>Forward 1 Post:</b>\n"
+    "<code>/pfp &lt;link_post&gt;</code>\n"
+    "<i>Contoh:</i> <code>/pfp https://t.me/namachannel/123</code>\n\n"
+    "2️⃣ <b>Forward Banyak Post (Rentang):</b>\n"
+    "<code>/pfp &lt;link_awal&gt; to &lt;link_akhir&gt;</code>\n"
+    "<i>Contoh:</i> <code>/pfp https://t.me/namachannel/100 to https://t.me/namachannel/120</code>\n\n"
+    "<b>Catatan:</b>\n"
+    "• Setiap 1 post yang berhasil diforward otomatis mendapatkan <b>+1 Agra</b>.\n"
+    "• Tautan awal dan akhir harus berasal dari channel yang sama.\n"
+    "• Maksimal forward 100 post aktif dalam sekali perintah (jika selisih ID &gt; 100 karena banyak post terhapus, bot otomatis menyaring post yang masih ada).\n"
+    "• Mendukung link publik (<code>t.me/channel/123</code>) dan privat (<code>t.me/c/12345/123</code>).\n"
+    "• Mendukung <b>Akun Kerja</b>: jika akun ini ditautkan lewat <code>/link_kerja</code>, reward Agra & log <code>/pfp</code> otomatis masuk ke Akun Utama."
+)
+
+_PFP_OWNER_SUFFIX = (
+    "👑 <b>Sub Menu Khusus Owner &amp; Admin:</b>\n"
+    "• <b>PFP Daily:</b> Rekap pengguna yang forward post hari ini beserta jumlahnya.\n"
+    "• <b>PFP Weekly:</b> Rekapan ringkas statistik forward 7 hari terakhir.\n"
+    "• <b>Post Keep (Manual):</b> Forward langsung postingan KEEP ke @DhruvaPoster & hapus dari penyimpanan (<code>/post_keep</code> atau <code>/pfp post</code>).\n"
+    "<i>(Jadwal kloter otomatis: <b>15:00 WIB</b> dan <b>17:59 WIB</b>)</i>"
+)
+
+_PFP_OWNER_KEYBOARD = InlineKeyboardMarkup(
+    [
+        [
+            InlineKeyboardButton("📊 PFP Daily", callback_data="pfp:daily"),
+            InlineKeyboardButton("📅 PFP Weekly", callback_data="pfp:weekly"),
+        ],
+        [
+            InlineKeyboardButton("🚀 Post Manual (/post_keep)", callback_data="pfp:post"),
+        ],
+    ]
+)
+
 def get_pfp_tutorial_text(is_user_owner: bool) -> tuple[str, InlineKeyboardMarkup | None]:
     """Menghasilkan teks panduan dan markup tombol untuk perintah /pfp."""
-    text = (
-        "📖 <b>Panduan Penggunaan Perintah /pfp</b>\n\n"
-        "Perintah <code>/pfp</code> dapat digunakan di private chat maupun grup "
-        "untuk mem-forward postingan dari channel Telegram ke channel penyimpanan (KEEP).\n\n"
-        "<b>Format Perintah:</b>\n"
-        "1️⃣ <b>Forward 1 Post:</b>\n"
-        "<code>/pfp &lt;link_post&gt;</code>\n"
-        "<i>Contoh:</i> <code>/pfp https://t.me/namachannel/123</code>\n\n"
-        "2️⃣ <b>Forward Banyak Post (Rentang):</b>\n"
-        "<code>/pfp &lt;link_awal&gt; to &lt;link_akhir&gt;</code>\n"
-        "<i>Contoh:</i> <code>/pfp https://t.me/namachannel/100 to https://t.me/namachannel/120</code>\n\n"
-        "<b>Catatan:</b>\n"
-        "• Setiap 1 post yang berhasil diforward otomatis mendapatkan <b>+1 Agra</b>.\n"
-        "• Tautan awal dan akhir harus berasal dari channel yang sama.\n"
-        "• Maksimal forward 100 post aktif dalam sekali perintah (jika selisih ID &gt; 100 karena banyak post terhapus, bot otomatis menyaring post yang masih ada).\n"
-        "• Mendukung link publik (<code>t.me/channel/123</code>) dan privat (<code>t.me/c/12345/123</code>).\n"
-        "• Mendukung <b>Akun Kerja</b>: jika akun ini ditautkan lewat <code>/link_kerja</code>, reward Agra & log <code>/pfp</code> otomatis masuk ke Akun Utama."
-    )
-
     if is_user_owner:
+        return _PFP_TUTORIAL_TEXT + "\n\n" + _PFP_OWNER_SUFFIX, _PFP_OWNER_KEYBOARD
+    return _PFP_TUTORIAL_TEXT, None
+
+
+def format_pfp_user_post_summary(today: int, total: int) -> str:
+    """Hari ini (WIB) dan total post ter-forward. Tanpa riwayat harian."""
+    return f"📦 <b>Post kamu</b>\nHari ini: <b>{today}</b>\nTotal: <b>{total}</b>"
+
+
+async def get_pfp_user_post_summary(conn, db: Database | None, user_id: int) -> str:
+    """Ambil rekap post user. Kosong jika DB tidak siap, supaya panduan tetap terkirim."""
+    if not conn or not db or not hasattr(db, "get_pfp_user_post_counts"):
+        return ""
+    today = get_today_wib()
+    start_ts = datetime.combine(today, datetime.min.time(), tzinfo=TZ).timestamp()
+    end_ts = datetime.combine(today, datetime.max.time(), tzinfo=TZ).timestamp()
+    try:
+        row = await db.get_pfp_user_post_counts(conn, user_id, start_ts, end_ts)
+    except Exception as e:
+        log.warning("Gagal mengambil rekap post /pfp user %s: %s", user_id, e)
+        return ""
+    if not isinstance(row, dict):
+        return ""
+    return format_pfp_user_post_summary(int(row.get("today") or 0), int(row.get("total") or 0))
+
+
+async def build_pfp_guide_message(conn, db, uid: int) -> tuple[str, InlineKeyboardMarkup | None]:
+    """
+    Balasan /pfp tanpa argumen.
+    Urutan: panduan, rekap post user, catatan akun kerja, lalu teks khusus owner/admin di paling bawah.
+    """
+    owner_flag = is_owner(uid)
+    text = _PFP_TUTORIAL_TEXT
+    credit_uid, is_work_account = await resolve_pfp_credit_user_id(conn, db, uid)
+    summary = await get_pfp_user_post_summary(conn, db, credit_uid)
+    if summary:
+        text += "\n\n" + summary
+    if is_work_account:
         text += (
-            "\n\n👑 <b>Sub Menu Khusus Owner &amp; Admin:</b>\n"
-            "• <b>PFP Daily:</b> Rekap pengguna yang forward post hari ini beserta jumlahnya.\n"
-            "• <b>PFP Weekly:</b> Rekapan ringkas statistik forward 7 hari terakhir.\n"
-            "• <b>Post Keep (Manual):</b> Forward langsung postingan KEEP ke @DhruvaPoster & hapus dari penyimpanan (<code>/post_keep</code> atau <code>/pfp post</code>).\n"
+            "\n\n🔗 <b>Status Akun Kerja:</b> Akun ini sedang tertaut ke Akun Utama. "
+            "Setiap forward <code>/pfp</code> dan reward Agra otomatis masuk ke Akun Utama."
+        )
+    kb: InlineKeyboardMarkup | None = None
+    if owner_flag:
+        text += "\n\n" + _PFP_OWNER_SUFFIX
+        kb = _PFP_OWNER_KEYBOARD
+    elif await is_authorized_pfp_admin(conn, db, uid):
+        text += (
+            "\n\n🛠️ <b>Perintah Pengelola (Owner / Admin):</b>\n"
+            "• Ketik <code>/post_keep</code> atau <code>/pfp post</code> untuk mem-forward postingan di KEEP ke @DhruvaPoster secara manual dan langsung menghapusnya dari penyimpanan.\n"
             "<i>(Jadwal kloter otomatis: <b>15:00 WIB</b> dan <b>17:59 WIB</b>)</i>"
         )
-        keyboard = InlineKeyboardMarkup(
-            [
-                [
-                    InlineKeyboardButton("📊 PFP Daily", callback_data="pfp:daily"),
-                    InlineKeyboardButton("📅 PFP Weekly", callback_data="pfp:weekly"),
-                ],
-                [
-                    InlineKeyboardButton("🚀 Post Manual (/post_keep)", callback_data="pfp:post"),
-                ],
-            ]
+        kb = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🚀 Post Manual (/post_keep)", callback_data="pfp:post")]]
         )
-        return text, keyboard
-
-    return text, None
+    return text, kb
 
 
 async def get_pfp_daily_content(conn, db: Database) -> tuple[str, InlineKeyboardMarkup]:
@@ -682,25 +737,9 @@ async def cmd_pfp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text(text, parse_mode="HTML", reply_markup=kb)
         return
 
-    # Tampilkan Tutorial jika tanpa argumen
+    # Tanpa argumen: panduan (tidak diubah) + rekap post. Teks khusus owner di paling bawah.
     if action == "TUTOR":
-        owner_flag = is_owner(uid)
-        text, kb = get_pfp_tutorial_text(owner_flag)
-        if not owner_flag and await is_authorized_pfp_admin(conn, db, uid):
-            text += (
-                "\n\n🛠️ <b>Perintah Pengelola (Owner / Admin):</b>\n"
-                "• Ketik <code>/post_keep</code> atau <code>/pfp post</code> untuk mem-forward postingan di KEEP ke @DhruvaPoster secara manual dan langsung menghapusnya dari penyimpanan.\n"
-                "<i>(Jadwal kloter otomatis: <b>15:00 WIB</b> dan <b>17:59 WIB</b>)</i>"
-            )
-            kb = InlineKeyboardMarkup(
-                [[InlineKeyboardButton("🚀 Post Manual (/post_keep)", callback_data="pfp:post")]]
-            )
-        _, is_work_account = await resolve_pfp_credit_user_id(conn, db, uid)
-        if is_work_account:
-            text += (
-                "\n\n🔗 <b>Status Akun Kerja:</b> Akun ini sedang tertaut ke Akun Utama. "
-                "Setiap forward <code>/pfp</code> dan reward Agra otomatis masuk ke Akun Utama."
-            )
+        text, kb = await build_pfp_guide_message(conn, db, uid)
         await update.effective_message.reply_text(
             text,
             parse_mode="HTML",
@@ -1074,7 +1113,7 @@ async def cb_pfp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             text, kb = await get_pfp_weekly_content(conn, db)
             await query.edit_message_text(text, parse_mode="HTML", reply_markup=kb)
         elif data == "pfp:menu":
-            text, kb = get_pfp_tutorial_text(is_owner(uid))
+            text, kb = await build_pfp_guide_message(conn, db, uid)
             await query.edit_message_text(
                 text,
                 parse_mode="HTML",

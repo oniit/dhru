@@ -3700,6 +3700,37 @@ class Database:
             "total_posts": int(row["total_posts"] or 0),
         }
 
+    async def get_pfp_user_post_counts(
+        self,
+        conn: aiosqlite.Connection,
+        user_id: int,
+        start_ts: float,
+        end_ts: float,
+    ) -> dict[str, int]:
+        """
+        Post ter-forward satu user: hari ini (start_ts–end_ts, batas WIB pemanggil) dan total sepanjang waktu.
+        Satu query; WHERE user_id memakai idx_pfp_logs_user_date.
+        """
+        cur = await conn.execute(
+            """
+            SELECT
+                COALESCE(SUM(forwarded_count), 0) AS total,
+                COALESCE(SUM(
+                    CASE WHEN created_at >= ? AND created_at <= ? THEN forwarded_count ELSE 0 END
+                ), 0) AS today
+            FROM pfp_logs
+            WHERE user_id = ?
+            """,
+            (start_ts, end_ts, user_id),
+        )
+        row = await cur.fetchone()
+        if not row:
+            return {"today": 0, "total": 0}
+        return {
+            "today": int(row["today"] or 0),
+            "total": int(row["total"] or 0),
+        }
+
     async def create_warkat_codes(
         self,
         conn: aiosqlite.Connection,
