@@ -358,11 +358,9 @@ _PFP_TUTORIAL_TEXT = (
     "<code>/pfp &lt;link_awal&gt; to &lt;link_akhir&gt;</code>\n"
     "<i>Contoh:</i> <code>/pfp https://t.me/namachannel/100 to https://t.me/namachannel/120</code>\n\n"
     "<b>Catatan:</b>\n"
-    "• Setiap 1 post yang berhasil diforward otomatis mendapatkan <b>+1 Agra</b>.\n"
+    "• Setiap 1 post yang berhasil diforward otomatis dapat <b>+1 Agra</b>.\n"
     "• Tautan awal dan akhir harus berasal dari channel yang sama.\n"
-    "• Maksimal forward 100 post aktif dalam sekali perintah (jika selisih ID &gt; 100 karena banyak post terhapus, bot otomatis menyaring post yang masih ada).\n"
-    "• Mendukung link publik (<code>t.me/channel/123</code>) dan privat (<code>t.me/c/12345/123</code>).\n"
-    "• Mendukung <b>Akun Kerja</b>: jika akun ini ditautkan lewat <code>/link_kerja</code>, reward Agra & log <code>/pfp</code> otomatis masuk ke Akun Utama."
+    "• Mendukung <b>Akun Kerja</b>: tautkan lewat <code>/link_kerja</code> (reward & log masuk ke Akun Utama)."
 )
 
 _PFP_OWNER_SUFFIX = (
