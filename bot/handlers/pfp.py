@@ -356,7 +356,7 @@ _PFP_TUTORIAL_TEXT = (
     "1️⃣ <b>Forward 1 Post:</b> "
     "<code>/pfp &lt;link_post&gt;</code>\n"
     "<i>Contoh:</i> <code>/pfp https://t.me/namachannel/123</code>\n\n"
-    "2️⃣ <b>Forward Banyak Post (Rentang):</b> "
+    "2️⃣ <b>Forward Banyak Post:</b> "
     "<code>/pfp &lt;link_awal&gt; to &lt;link_akhir&gt;</code>\n"
     "<i>Contoh:</i> <code>/pfp https://t.me/namachannel/100 to https://t.me/namachannel/120</code>\n"
     "Tautan awal dan akhir harus berasal dari channel yang sama."
@@ -391,7 +391,7 @@ def get_pfp_tutorial_text(is_user_owner: bool) -> tuple[str, InlineKeyboardMarku
 
 def format_pfp_user_post_summary(today: int, total: int) -> str:
     """Hari ini (WIB) dan total post ter-forward. Tanpa riwayat harian."""
-    return f"📦 <b>Post kamu</b>\nHari ini: <b>{today}</b>\nTotal: <b>{total}</b>"
+    return f"📦 <b>Catatan Post</b>\nHari ini: <b>{today}</b>\nTotal: <b>{total}</b>"
 
 
 async def get_pfp_user_post_summary(conn, db: Database | None, user_id: int) -> str:
@@ -414,14 +414,12 @@ async def get_pfp_user_post_summary(conn, db: Database | None, user_id: int) -> 
 async def build_pfp_guide_message(conn, db, uid: int) -> tuple[str, InlineKeyboardMarkup | None]:
     """
     Balasan /pfp tanpa argumen.
-    Urutan: panduan, rekap post user, catatan akun kerja, lalu teks khusus owner/admin di paling bawah.
+    Urutan: rekap post user, panduan, catatan akun kerja, lalu teks khusus owner/admin di paling bawah.
     """
     owner_flag = is_owner(uid)
-    text = _PFP_TUTORIAL_TEXT
     credit_uid, is_work_account = await resolve_pfp_credit_user_id(conn, db, uid)
     summary = await get_pfp_user_post_summary(conn, db, credit_uid)
-    if summary:
-        text += "\n\n" + summary
+    text = f"{summary}\n\n{_PFP_TUTORIAL_TEXT}" if summary else _PFP_TUTORIAL_TEXT
     if is_work_account:
         text += (
             "\n\n🔗 <b>Status Akun Kerja:</b> Akun ini sedang tertaut ke Akun Utama. "
