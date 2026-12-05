@@ -391,7 +391,7 @@ def get_pfp_tutorial_text(is_user_owner: bool) -> tuple[str, InlineKeyboardMarku
 
 def format_pfp_user_post_summary(today: int, total: int) -> str:
     """Hari ini (WIB) dan total post ter-forward. Tanpa riwayat harian."""
-    return f"📦 <b>Catatan Post</b>\nHari ini: <b>{today}</b>\nTotal: <b>{total}</b>"
+    return f"📦 <b>Rekapanmu:</b> Hari ini: <b>{today}</b> | Total: <b>{total}</b>"
 
 
 async def get_pfp_user_post_summary(conn, db: Database | None, user_id: int) -> str:
