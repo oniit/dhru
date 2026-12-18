@@ -104,14 +104,23 @@ async def test_qa_real_jobqueue_computes_exact_wib_next_runs():
     await app.job_queue.start()
     try:
         jobs = {j.name: j for j in app.job_queue.jobs() if j.name and "keep_to_post" in j.name}
-        assert set(jobs.keys()) == {"keep_to_post_1500", "keep_to_post_1759"}
+        assert set(jobs.keys()) == {
+            "keep_to_post_1500",
+            "keep_to_post_1759",
+            "keep_to_post_1900",
+            "keep_to_post_2205",
+        }
         wib = ZoneInfo("Asia/Jakarta")
-        t15 = jobs["keep_to_post_1500"].next_t.astimezone(wib)
-        t17 = jobs["keep_to_post_1759"].next_t.astimezone(wib)
-        assert (t15.hour, t15.minute, t15.second) == (15, 0, 0)
-        assert (t17.hour, t17.minute, t17.second) == (17, 59, 0)
-        assert jobs["keep_to_post_1500"].data == {"kloter_label": "15:00 WIB"}
-        assert jobs["keep_to_post_1759"].data == {"kloter_label": "17:59 WIB"}
+        expected = {
+            "keep_to_post_1500": ((15, 0, 0), "15:00 WIB"),
+            "keep_to_post_1759": ((17, 59, 0), "17:59 WIB"),
+            "keep_to_post_1900": ((19, 0, 0), "19:00 WIB"),
+            "keep_to_post_2205": ((22, 5, 0), "22:05 WIB"),
+        }
+        for jname, (hms, label) in expected.items():
+            nxt = jobs[jname].next_t.astimezone(wib)
+            assert (nxt.hour, nxt.minute, nxt.second) == hms
+            assert jobs[jname].data == {"kloter_label": label}
     finally:
         await app.job_queue.stop()
 
@@ -122,8 +131,8 @@ def test_qa_setup_jobs_skipped_when_channel_env_missing():
     with patch("bot.settings.KEEP_CH_ID", None), patch("bot.settings.POST_CH_ID", -100222), patch("bot.jobs.PRESENCE_CH_ID", None):
         setup_jobs(app)
     names = [c[1].get("name") for c in app.job_queue.run_daily.call_args_list]
-    assert "keep_to_post_1500" not in names
-    assert "keep_to_post_1759" not in names
+    for jname in ("keep_to_post_1500", "keep_to_post_1759", "keep_to_post_1900", "keep_to_post_2205"):
+        assert jname not in names
 
 
 # =============================================================================

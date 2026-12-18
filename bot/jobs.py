@@ -655,7 +655,7 @@ async def execute_keep_to_post(
     """
     Mem-forward postingan dari KEEP_CH_ID ke POST_CH_ID, lalu menghapus postingan
     yang telah berhasil diforward dari KEEP_CH_ID agar tidak menumpuk dan mencegah duplikasi posting ulang.
-    Dapat dieksekusi melalui jadwal otomatis (15:00 & 17:59 WIB) maupun command manual (/post_keep).
+    Dapat dieksekusi melalui jadwal otomatis (sesuai `KEEP_KLOTER_TIMES`) maupun command manual (/post_keep).
     Setelah selesai, menginfokan ringkasan kloter (/pfp berhasil vs post terforward) ke private chat Owner.
 
     Returns:
@@ -883,11 +883,13 @@ async def daily_keep_to_post(context):
         if isinstance(data, dict):
             kloter_label = data.get("kloter_label")
         if not kloter_label:
+            from bot.settings import KEEP_KLOTER_TIMES, format_keep_kloter_label
+
             jname = getattr(job, "name", "") or ""
-            if "1500" in jname:
-                kloter_label = "15:00 WIB"
-            elif "1759" in jname:
-                kloter_label = "17:59 WIB"
+            for hour, minute in KEEP_KLOTER_TIMES:
+                if f"{hour:02d}{minute:02d}" in jname:
+                    kloter_label = format_keep_kloter_label(hour, minute)
+                    break
     _, err = await execute_keep_to_post(
         context.bot,
         db,
@@ -1036,19 +1038,17 @@ def setup_jobs(application: Application):
         jq.run_daily(daily_maba_attendance_open, datetime.time(hour=15, minute=40, second=0, tzinfo=wib))
         jq.run_daily(daily_maba_attendance_close, datetime.time(hour=22, minute=0, second=0, tzinfo=wib))
 
-    from bot.settings import KEEP_CH_ID, POST_CH_ID
+    from bot.settings import (
+        KEEP_CH_ID,
+        KEEP_KLOTER_TIMES,
+        POST_CH_ID,
+        format_keep_kloter_label,
+    )
     if KEEP_CH_ID and POST_CH_ID:
-        # Kloter 1: Jam 15:00 WIB
-        jq.run_daily(
-            daily_keep_to_post,
-            datetime.time(hour=15, minute=0, second=0, tzinfo=wib),
-            name="keep_to_post_1500",
-            data={"kloter_label": "15:00 WIB"},
-        )
-        # Kloter 2: Jam 17:59 WIB
-        jq.run_daily(
-            daily_keep_to_post,
-            datetime.time(hour=17, minute=59, second=0, tzinfo=wib),
-            name="keep_to_post_1759",
-            data={"kloter_label": "17:59 WIB"},
-        )
+        for hour, minute in KEEP_KLOTER_TIMES:
+            jq.run_daily(
+                daily_keep_to_post,
+                datetime.time(hour=hour, minute=minute, second=0, tzinfo=wib),
+                name=f"keep_to_post_{hour:02d}{minute:02d}",
+                data={"kloter_label": format_keep_kloter_label(hour, minute)},
+            )

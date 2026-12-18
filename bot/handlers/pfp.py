@@ -21,7 +21,14 @@ from telegram.error import BadRequest, RetryAfter
 from telegram.ext import ContextTypes
 
 from bot.database import Database, ROLE_ADMIN, ROLE_INTERNAL, ROLE_OWNER
-from bot.settings import KEEP_CH_ID, OWNER_ID, POST_CH_ID, is_owner, is_admin_elevated
+from bot.settings import (
+    KEEP_CH_ID,
+    OWNER_ID,
+    POST_CH_ID,
+    format_keep_kloter_schedule_text,
+    is_admin_elevated,
+    is_owner,
+)
 from bot.timefmt import TZ, get_today_wib
 
 log = logging.getLogger(__name__)
@@ -362,9 +369,11 @@ _PFP_TUTORIAL_TEXT = (
     "Tautan awal dan akhir harus berasal dari channel yang sama."
 )
 
+_PFP_SCHEDULE_NOTE = f"<i>(Jadwal kloter otomatis: {format_keep_kloter_schedule_text()})</i>"
+
 _PFP_OWNER_SUFFIX = (
     "👑 <b>Post Keep (Manual):</b> Forward langsung postingan KEEP ke @DhruvaPoster & hapus dari penyimpanan (<code>/post_keep</code> atau <code>/pfp post</code>).\n"
-    "<i>(Jadwal kloter otomatis: <b>15:00 WIB</b> dan <b>17:59 WIB</b>)</i>"
+    f"{_PFP_SCHEDULE_NOTE}"
 )
 
 _PFP_OWNER_KEYBOARD = InlineKeyboardMarkup(
@@ -430,7 +439,7 @@ async def build_pfp_guide_message(conn, db, uid: int) -> tuple[str, InlineKeyboa
         text += (
             "\n\n🛠️ <b>Perintah Pengelola (Owner / Admin):</b>\n"
             "• Ketik <code>/post_keep</code> atau <code>/pfp post</code> untuk mem-forward postingan di KEEP ke @DhruvaPoster secara manual dan langsung menghapusnya dari penyimpanan.\n"
-            "<i>(Jadwal kloter otomatis: <b>15:00 WIB</b> dan <b>17:59 WIB</b>)</i>"
+            f"{_PFP_SCHEDULE_NOTE}"
         )
         kb = InlineKeyboardMarkup(
             [[InlineKeyboardButton("🚀 Post Manual (/post_keep)", callback_data="pfp:post")]]

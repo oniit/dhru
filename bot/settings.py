@@ -118,6 +118,32 @@ KEEP_CH_ID = int(_keep_c) if _keep_c else None
 _post_c = os.environ.get("POST_CH_ID", "").strip()
 POST_CH_ID = int(_post_c) if _post_c else None
 
+# Jadwal kloter otomatis Keep -> Poster (jam, menit) dalam WIB (Asia/Jakarta).
+KEEP_KLOTER_TIMES: tuple[tuple[int, int], ...] = (
+    (15, 0),
+    (17, 59),
+    (19, 0),
+    (22, 5),
+)
+
+
+def format_keep_kloter_label(hour: int, minute: int) -> str:
+    """Format label kloter Keep -> Poster, misal '15:00 WIB'."""
+    return f"{hour:02d}:{minute:02d} WIB"
+
+
+def format_keep_kloter_schedule_text(
+    times: tuple[tuple[int, int], ...] = KEEP_KLOTER_TIMES,
+) -> str:
+    """Format daftar jadwal kloter otomatis untuk tampilan HTML Telegram."""
+    labels = [f"<b>{format_keep_kloter_label(h, m)}</b>" for h, m in times]
+    if not labels:
+        return "—"
+    if len(labels) == 1:
+        return labels[0]
+    return ", ".join(labels[:-1]) + f" dan {labels[-1]}"
+
+
 _maba_chs = os.environ.get("MABA_CH_IDS", "").strip()
 MABA_CH_IDS = [int(x.strip()) for x in _maba_chs.split(",") if x.strip()] if _maba_chs else []
 

@@ -48,7 +48,10 @@ def test_parse_pfp_args_post_subcommands():
         assert data is None
 
 
-def test_setup_jobs_schedules_1500_and_1759():
+def test_setup_jobs_schedules_all_kloter_times():
+    from bot.handlers.pfp import get_pfp_tutorial_text
+    from bot.settings import KEEP_KLOTER_TIMES, format_keep_kloter_label
+
     app = MagicMock()
     jq = MagicMock()
     app.job_queue = jq
@@ -72,12 +75,19 @@ def test_setup_jobs_schedules_1500_and_1759():
             scheduled_names.append(name_arg)
             scheduled_labels.append(data_arg.get("kloter_label"))
 
-    assert (15, 0) in scheduled_times
-    assert (17, 59) in scheduled_times
-    assert "keep_to_post_1500" in scheduled_names
-    assert "keep_to_post_1759" in scheduled_names
-    assert "15:00 WIB" in scheduled_labels
-    assert "17:59 WIB" in scheduled_labels
+    assert KEEP_KLOTER_TIMES == ((15, 0), (17, 59), (19, 0), (22, 5))
+    assert scheduled_times == [(15, 0), (17, 59), (19, 0), (22, 5)]
+    assert scheduled_names == [
+        "keep_to_post_1500",
+        "keep_to_post_1759",
+        "keep_to_post_1900",
+        "keep_to_post_2205",
+    ]
+    assert scheduled_labels == [format_keep_kloter_label(h, m) for h, m in KEEP_KLOTER_TIMES]
+
+    owner_tut, _ = get_pfp_tutorial_text(is_user_owner=True)
+    for label in scheduled_labels:
+        assert label in owner_tut
 
 
 @pytest.mark.asyncio
@@ -778,10 +788,32 @@ async def test_pfp_tutor_and_help_for_admin_only():
          patch("bot.handlers.pfp.is_admin_elevated", return_value=False):
         await cmd_pfp(update, context)
 
-    kwargs_adm = update.effective_message.reply_text.call_args[1]
+    args_adm, kwargs_adm = update.effective_message.reply_text.call_args
+    adm_text = kwargs_adm.get("text") or args_adm[0]
     assert kwargs_adm["reply_markup"] is not None
+    for lbl in ("15:00 WIB", "17:59 WIB", "19:00 WIB", "22:05 WIB"):
+        assert lbl in adm_text
     btn_callbacks = [b.callback_data for row in kwargs_adm["reply_markup"].inline_keyboard for b in row]
     assert "pfp:post" in btn_callbacks
 
     help_text = help_for_role(ROLE_ADMIN, {})
     assert "/post_keep" in help_text
+
+
+@pytest.mark.asyncio
+async def test_daily_keep_to_post_resolves_kloter_label_from_job_name():
+    for jname, expected_label in (
+        ("keep_to_post_1900", "19:00 WIB"),
+        ("keep_to_post_2205", "22:05 WIB"),
+    ):
+        context = MagicMock()
+        context.application.bot_data = {"db": MagicMock(), "conn": MagicMock()}
+        context.bot = MagicMock()
+        context.job.name = jname
+        context.job.data = None
+
+        exec_mock = AsyncMock(return_value=(0, None))
+        with patch("bot.jobs.execute_keep_to_post", exec_mock):
+            await daily_keep_to_post(context)
+
+        assert exec_mock.await_args.kwargs["kloter_label"] == expected_label

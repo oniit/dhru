@@ -2448,8 +2448,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 
         elif action == "acc":
-            if not is_admin_elevated(q.from_user.id):
-                await q.answer("Hanya admin atau owner yang berhak memutuskan.", show_alert=True)
+            if not await _can_decide_charyarthi(conn, db, q.from_user.id):
+                await q.answer("Hanya Owner, Admin, atau Tim SDM yang berhak memutuskan.", show_alert=True)
                 return
             parts = data.split(":")
             target_uid = int(parts[2])
@@ -2520,8 +2520,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
 
         elif action == "rej":
-            if not is_admin_elevated(q.from_user.id):
-                await q.answer("Hanya admin atau owner yang berhak memutuskan.", show_alert=True)
+            if not await _can_decide_charyarthi(conn, db, q.from_user.id):
+                await q.answer("Hanya Owner, Admin, atau Tim SDM yang berhak memutuskan.", show_alert=True)
                 return
             parts = data.split(":")
             target_uid = int(parts[2])
@@ -7391,11 +7391,27 @@ async def cmd_export_photos(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 pass
 
 
+async def _can_decide_charyarthi(conn, db, user_id: int) -> bool:
+    """Cek izin ACC/Tolak pendaftar Chāryārthī: Owner/Admin (.env) atau staf aktif Pengembangan SDM."""
+    if is_admin_elevated(user_id):
+        return True
+    if not conn or not db:
+        return False
+    u_row = await user_row(conn, db, user_id)
+    if not u_row:
+        return False
+    if u_row["role"] not in (ROLE_OWNER, ROLE_ADMIN, ROLE_INTERNAL):
+        return False
+    return profile_has_capability(profile_from_row(u_row), "sdm")
+
+
 async def cmd_acc_charyarthi(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not update.message:
         return
-    if not is_admin_elevated(update.effective_user.id):
-        await update.message.reply_text("Perintah ini hanya untuk admin atau owner.")
+    conn = _conn(context)
+    db = _db(context)
+    if not await _can_decide_charyarthi(conn, db, update.effective_user.id):
+        await update.message.reply_text("Perintah ini hanya untuk Owner, Admin, atau Tim SDM.")
         return
     parts = (update.message.text or "").split()
     if len(parts) < 2:
@@ -7408,8 +7424,6 @@ async def cmd_acc_charyarthi(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     choice_num = parts[2] if len(parts) > 2 and parts[2] in ("1", "2", "3") else "1"
 
-    conn = _conn(context)
-    db = _db(context)
     row_t = await user_row(conn, db, target_uid)
     if not row_t:
         await update.message.reply_text("Pengguna tidak ditemukan di database.")
@@ -7460,8 +7474,10 @@ async def cmd_acc_charyarthi(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def cmd_reject_charyarthi(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not update.message:
         return
-    if not is_admin_elevated(update.effective_user.id):
-        await update.message.reply_text("Perintah ini hanya untuk admin atau owner.")
+    conn = _conn(context)
+    db = _db(context)
+    if not await _can_decide_charyarthi(conn, db, update.effective_user.id):
+        await update.message.reply_text("Perintah ini hanya untuk Owner, Admin, atau Tim SDM.")
         return
     parts = (update.message.text or "").split()
     if len(parts) < 2:
@@ -7473,8 +7489,6 @@ async def cmd_reject_charyarthi(update: Update, context: ContextTypes.DEFAULT_TY
         await update.message.reply_text("ID pengguna harus berupa angka.")
         return
 
-    conn = _conn(context)
-    db = _db(context)
     row_t = await user_row(conn, db, target_uid)
     if not row_t:
         await update.message.reply_text("Pengguna tidak ditemukan di database.")
