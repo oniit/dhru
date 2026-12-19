@@ -55,6 +55,7 @@ from bot.settings import (
     KELOMPOK_GID,
     SDM_CH_ID,
     SDM_GID,
+    SDM_GROUP_ID,
     get_charyarthi_divisions,
     get_division_label,
     resolve_division_id,
@@ -2517,6 +2518,17 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 await context.bot.send_message(chat_id=target_uid, text=msg_dm, parse_mode="HTML")
             except Exception as e:
                 log.warning("Gagal kirim DM acc charyarthi ke %s: %s", target_uid, e)
+
+            applicant_name = prof_t.get("full_name") or row_t["first_name"] or str(target_uid)
+            await _notify_sdm_group_charyarthi_decision(
+                context,
+                accepted=True,
+                target_uid=target_uid,
+                applicant_name=applicant_name,
+                applicant_username=row_t["username"],
+                decider_name=admin_name,
+                division_label=accepted_lbl,
+            )
             return
 
         elif action == "rej":
@@ -2577,6 +2589,15 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 await context.bot.send_message(chat_id=target_uid, text=msg_dm, parse_mode="HTML")
             except Exception as e:
                 log.warning("Gagal kirim DM rej charyarthi ke %s: %s", target_uid, e)
+
+            await _notify_sdm_group_charyarthi_decision(
+                context,
+                accepted=False,
+                target_uid=target_uid,
+                applicant_name=name,
+                applicant_username=row_t["username"],
+                decider_name=admin_name,
+            )
             return
 
     if data.startswith("soal:"):
@@ -7389,6 +7410,42 @@ async def cmd_export_photos(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 os.remove(zip_path)
             except Exception:
                 pass
+
+
+async def _notify_sdm_group_charyarthi_decision(
+    context: ContextTypes.DEFAULT_TYPE,
+    *,
+    accepted: bool,
+    target_uid: int,
+    applicant_name: str,
+    applicant_username: str | None,
+    decider_name: str,
+    division_label: str | None = None,
+) -> None:
+    """Kirim notifikasi simpel ke grup SDM (`SDM_GROUP_ID`) saat tombol ACC/Tolak channel diklik."""
+    if not SDM_GROUP_ID:
+        return
+    uname_part = f" (@{html.escape(applicant_username)})" if applicant_username else ""
+    name_link = f'<a href="tg://user?id={target_uid}">{html.escape(applicant_name)}</a>{uname_part}'
+    decider_esc = html.escape(decider_name)
+    if accepted:
+        div_esc = html.escape(str(division_label or "-"))
+        text = (
+            "✅ <b>Chāryārthī Diterima</b>\n"
+            f"• Pelamar: {name_link}\n"
+            f"• Divisi: <b>{div_esc}</b>\n"
+            f"• Oleh: {decider_esc}"
+        )
+    else:
+        text = (
+            "❌ <b>Chāryārthī Ditolak</b>\n"
+            f"• Pelamar: {name_link}\n"
+            f"• Oleh: {decider_esc}"
+        )
+    try:
+        await context.bot.send_message(chat_id=SDM_GROUP_ID, text=text, parse_mode="HTML")
+    except Exception as e:
+        log.warning("Gagal mengirim notif keputusan charyarthi ke grup SDM (%s): %s", SDM_GROUP_ID, e)
 
 
 async def _can_decide_charyarthi(conn, db, user_id: int) -> bool:

@@ -145,7 +145,8 @@ class TestCharyarthiSdmAccDecline(unittest.IsolatedAsyncioTestCase):
             up_acc = MagicMock(spec=Update)
             up_acc.callback_query = q_acc
 
-            with patch("bot.handlers.commands.is_admin_elevated", return_value=False):
+            with patch("bot.handlers.commands.is_admin_elevated", return_value=False), \
+                 patch("bot.handlers.commands.SDM_GROUP_ID", -100555666):
                 await commands.on_callback(up_acc, ctx)
 
             row_acc = await db.get_user(conn, cand_uid)
@@ -156,7 +157,17 @@ class TestCharyarthiSdmAccDecline(unittest.IsolatedAsyncioTestCase):
             q_acc.answer.assert_called_with("Pelamar berhasil diterima sebagai Charya!")
             self.assertIn("Staf SDM", q_acc.edit_message_text.await_args.args[0])
 
+            sdm_acc_calls = [c for c in ctx.bot.send_message.call_args_list if c.kwargs.get("chat_id") == -100555666]
+            self.assertEqual(len(sdm_acc_calls), 1)
+            sdm_acc_txt = sdm_acc_calls[0].kwargs["text"]
+            self.assertIn("Chāryārthī Diterima", sdm_acc_txt)
+            self.assertIn("Pelamar Satu", sdm_acc_txt)
+            self.assertIn("@pelamar1", sdm_acc_txt)
+            self.assertIn("Editorial &amp; Konten", sdm_acc_txt)
+            self.assertIn("Staf SDM", sdm_acc_txt)
+
             # Reset to CHARYARTHI PENDING and test REJ by SDM
+            ctx.bot.send_message.reset_mock()
             await db.set_role(conn, cand_uid, ROLE_CHARYARTHI)
             await db.set_profile_partial(conn, cand_uid, {"application_status": "PENDING"})
 
@@ -174,7 +185,8 @@ class TestCharyarthiSdmAccDecline(unittest.IsolatedAsyncioTestCase):
             up_rej = MagicMock(spec=Update)
             up_rej.callback_query = q_rej
 
-            with patch("bot.handlers.commands.is_admin_elevated", return_value=False):
+            with patch("bot.handlers.commands.is_admin_elevated", return_value=False), \
+                 patch("bot.handlers.commands.SDM_GROUP_ID", -100555666):
                 await commands.on_callback(up_rej, ctx)
 
             row_rej = await db.get_user(conn, cand_uid)
@@ -183,6 +195,14 @@ class TestCharyarthiSdmAccDecline(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(prof_rej["application_status"], "REJECTED")
             q_rej.answer.assert_called_with("Lamaran telah ditolak dan di-rollback ke publik.")
             self.assertIn("Staf SDM", q_rej.edit_message_text.await_args.args[0])
+
+            sdm_rej_calls = [c for c in ctx.bot.send_message.call_args_list if c.kwargs.get("chat_id") == -100555666]
+            self.assertEqual(len(sdm_rej_calls), 1)
+            sdm_rej_txt = sdm_rej_calls[0].kwargs["text"]
+            self.assertIn("Chāryārthī Ditolak", sdm_rej_txt)
+            self.assertIn("Pelamar Satu", sdm_rej_txt)
+            self.assertIn("@pelamar1", sdm_rej_txt)
+            self.assertIn("Staf SDM", sdm_rej_txt)
         finally:
             await conn.close()
 
@@ -289,17 +309,22 @@ class TestCharyarthiSdmAccDecline(unittest.IsolatedAsyncioTestCase):
                 await commands.cmd_acc_charyarthi(up_ed, ctx)
             self.assertIn("Owner, Admin, atau Tim SDM", up_ed.message.reply_text.await_args.args[0])
 
-            # SDM berhasil ACC
+            # SDM berhasil ACC (via command -> tidak kirim notif ke SDM_GROUP_ID)
             up_sdm_acc = _make_cmd_update(sdm_uid, f"/acc_charyarthi {cand_uid} 1")
-            with patch("bot.handlers.commands.is_admin_elevated", return_value=False):
+            with patch("bot.handlers.commands.is_admin_elevated", return_value=False), \
+                 patch("bot.handlers.commands.SDM_GROUP_ID", -100555666):
                 await commands.cmd_acc_charyarthi(up_sdm_acc, ctx)
             self.assertEqual((await db.get_user(conn, cand_uid))["role"], ROLE_INTERNAL)
+            self.assertFalse(any(c.kwargs.get("chat_id") == -100555666 for c in ctx.bot.send_message.call_args_list))
 
-            # Reset ke CHARYARTHI dan SDM berhasil reject
+            # Reset ke CHARYARTHI dan SDM berhasil reject (via command -> tidak kirim notif ke SDM_GROUP_ID)
+            ctx.bot.send_message.reset_mock()
             await db.set_role(conn, cand_uid, ROLE_CHARYARTHI)
             up_sdm_rej = _make_cmd_update(sdm_uid, f"/reject_charyarthi {cand_uid}")
-            with patch("bot.handlers.commands.is_admin_elevated", return_value=False):
+            with patch("bot.handlers.commands.is_admin_elevated", return_value=False), \
+                 patch("bot.handlers.commands.SDM_GROUP_ID", -100555666):
                 await commands.cmd_reject_charyarthi(up_sdm_rej, ctx)
             self.assertEqual((await db.get_user(conn, cand_uid))["role"], ROLE_PUBLIC)
+            self.assertFalse(any(c.kwargs.get("chat_id") == -100555666 for c in ctx.bot.send_message.call_args_list))
         finally:
             await conn.close()
