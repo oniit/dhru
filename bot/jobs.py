@@ -451,6 +451,7 @@ async def run_keep_forward_with_client(
     post_ch_id: int,
     bot_id: int | None = None,
     last_fwd_id: int = 0,
+    skip_ids: set[int] | None = None,
 ) -> dict:
     """
     Memindai pesan baru di keep_ch_id menggunakan Pyrogram Client aktif, mem-forward ke
@@ -463,6 +464,8 @@ async def run_keep_forward_with_client(
     async for msg in app.get_chat_history(keep_ch_id):
         if last_fwd_id and msg.id <= last_fwd_id:
             break
+        if skip_ids and msg.id in skip_ids:
+            continue
         if is_keep_msg_excluded(msg, bot_id=bot_id):
             continue
         message_ids.append(msg.id)
@@ -581,8 +584,9 @@ async def _try_keep_to_post_via_ipc(
     conn,
     last_fwd_id: int,
     bot_id: int | None,
-    claim_timeout: float = 8.0,
-    total_timeout: float = 120.0,
+    skip_ids: set[int] | None = None,
+    claim_timeout: float = 20.0,
+    total_timeout: float = 240.0,
 ) -> dict | None:
     """
     Mendelegasikan scan/forward KEEP -> POSTER ke proses checker.py via tabel IPC userbot_requests
@@ -593,10 +597,12 @@ async def _try_keep_to_post_via_ipc(
         return None
     if not hasattr(db, "create_userbot_request") or not hasattr(db, "get_userbot_request"):
         return None
+    action = f"KEEP_TO_POST:{last_fwd_id}:{bot_id or 0}"
+    if skip_ids:
+        skip_csv = ",".join(str(x) for x in sorted(skip_ids)[-200:])
+        action = f"{action}:{skip_csv}"
     try:
-        req_id = await db.create_userbot_request(
-            conn, "0", f"KEEP_TO_POST:{last_fwd_id}:{bot_id or 0}"
-        )
+        req_id = await db.create_userbot_request(conn, "0", action)
     except Exception as e:
         log.debug("IPC KEEP_TO_POST unavailable, falling back directly: %s", e)
         return None
@@ -630,13 +636,19 @@ async def _try_keep_to_post_via_ipc(
             return {"error": str(err_msg)}
         elif not claimed and (time.monotonic() - start_ts >= claim_timeout):
             try:
-                await conn.execute(
+                upd_cur = await conn.execute(
                     "UPDATE userbot_requests SET status = 'ERROR', result = 'NO_CHECKER_RESPONSE', updated_at = ? WHERE id = ? AND status = 'PENDING'",
                     (time.time(), req_id),
                 )
                 await conn.commit()
-            except Exception:
-                pass
+                # Cegah race condition: jika rowcount == 0, checker.py baru saja mengklaim baris ini
+                # (PROCESSING/DONE/ERROR). Lanjutkan polling alih-alih membuka checker.session bersamaan.
+                if getattr(upd_cur, "rowcount", 1) == 0:
+                    claimed = True
+                    continue
+            except Exception as upd_err:
+                log.warning("Gagal menandai NO_CHECKER_RESPONSE untuk IPC %s: %s", req_id, upd_err)
+                continue
             return None
 
     if not claimed:
@@ -678,7 +690,7 @@ async def execute_keep_to_post(
         await lock.acquire()
     else:
         try:
-            await asyncio.wait_for(lock.acquire(), timeout=120.0)
+            await asyncio.wait_for(lock.acquire(), timeout=240.0)
         except asyncio.TimeoutError:
             msg = "Proses forward KEEP ke POSTER sedang berjalan terlalu lama oleh tugas lain."
             log.warning(msg)
@@ -690,6 +702,7 @@ async def execute_keep_to_post(
 
         last_fwd_id = 0
         last_report_ts = 0.0
+        skip_ids: set[int] = set()
         if db and conn:
             try:
                 last_fwd_id = int(await db.get_setting(conn, "keep_last_fwd_id", "0") or 0)
@@ -699,6 +712,18 @@ async def execute_keep_to_post(
                 last_report_ts = float(await db.get_setting(conn, "keep_last_report_ts", "0") or 0)
             except Exception:
                 pass
+            try:
+                raw_skip = await db.get_setting(conn, "keep_undeleted_fwd_ids", "")
+                if raw_skip:
+                    parsed_skip = json.loads(str(raw_skip))
+                    if isinstance(parsed_skip, list):
+                        skip_ids = {
+                            int(x)
+                            for x in parsed_skip
+                            if isinstance(x, (int, str)) and str(x).isdigit()
+                        }
+            except Exception:
+                skip_ids = set()
 
         if last_report_ts <= 0:
             today_wib = get_today_wib()
@@ -710,7 +735,9 @@ async def execute_keep_to_post(
         summary: dict | None = None
 
         if not USERBOT_SESSION:
-            ipc_res = await _try_keep_to_post_via_ipc(db, conn, last_fwd_id, bot_id)
+            ipc_res = await _try_keep_to_post_via_ipc(
+                db, conn, last_fwd_id, bot_id, skip_ids=skip_ids
+            )
             if ipc_res is not None:
                 if ipc_res.get("error"):
                     return 0, str(ipc_res["error"])
@@ -750,6 +777,7 @@ async def execute_keep_to_post(
                 post_ch_id=POST_CH_ID,
                 bot_id=bot_id,
                 last_fwd_id=last_fwd_id,
+                skip_ids=skip_ids,
             )
 
         scanned_count = int(summary.get("scanned_count", 0) or 0)
@@ -760,6 +788,7 @@ async def execute_keep_to_post(
         undeleted_ids = list(summary.get("undeleted_ids") or [])
 
         # Fallback hapus pesan yang belum terhapus oleh userbot via Bot API
+        bot_deleted_ids: set[int] = set()
         if undeleted_ids:
             for j in range(0, len(undeleted_ids), 100):
                 del_chunk = undeleted_ids[j:j + 100]
@@ -769,8 +798,13 @@ async def execute_keep_to_post(
                         message_ids=del_chunk,
                     )
                     deleted_count += len(del_chunk)
+                    bot_deleted_ids.update(int(mid) for mid in del_chunk)
                 except Exception as bde:
                     log.warning(f"Bot API juga gagal menghapus pesan {del_chunk} dari KEEP_CH_ID: {bde}")
+
+        still_undeleted_ids = [
+            int(mid) for mid in undeleted_ids if int(mid) not in bot_deleted_ids
+        ]
 
         if scanned_count > 0 and forwarded_count == 0:
             log.error("Failed to forward any messages in keep_to_post.")
@@ -791,6 +825,20 @@ async def execute_keep_to_post(
                     await db.set_setting(conn, "keep_last_fwd_id", str(safe_last_fwd_id))
                 except Exception as ke:
                     log.warning(f"Gagal menyimpan keep_last_fwd_id={safe_last_fwd_id}: {ke}")
+            if db and conn:
+                new_skip_ids = sorted(
+                    {mid for mid in skip_ids if mid > safe_last_fwd_id}
+                    | {mid for mid in still_undeleted_ids if mid > safe_last_fwd_id}
+                )[-200:]
+                if new_skip_ids != sorted(skip_ids):
+                    try:
+                        await db.set_setting(
+                            conn,
+                            "keep_undeleted_fwd_ids",
+                            json.dumps(new_skip_ids) if new_skip_ids else "",
+                        )
+                    except Exception as se:
+                        log.warning(f"Gagal menyimpan keep_undeleted_fwd_ids: {se}")
             try:
                 tag_manual = " [Manual]" if is_manual else ""
                 if deleted_count == forwarded_count:

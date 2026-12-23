@@ -817,3 +817,151 @@ async def test_daily_keep_to_post_resolves_kloter_label_from_job_name():
             await daily_keep_to_post(context)
 
         assert exec_mock.await_args.kwargs["kloter_label"] == expected_label
+
+
+@pytest.mark.asyncio
+async def test_try_keep_to_post_via_ipc_handles_claim_race_without_fallback():
+    """Jika checker mengklaim baris tepat saat claim_timeout (rowcount == 0), tetap lanjut polling."""
+    import json
+    from bot.jobs import _try_keep_to_post_via_ipc
+
+    db = AsyncMock()
+    db.create_userbot_request.return_value = 77
+    db.get_userbot_request.side_effect = [
+        {"id": 77, "status": "PENDING", "result": None},
+        {"id": 77, "status": "DONE", "result": json.dumps({"forwarded_count": 2, "deleted_count": 2, "scanned_count": 2, "safe_last_fwd_id": 502, "undeleted_ids": []})},
+    ]
+
+    conn = MagicMock()
+    upd_cur = MagicMock()
+    upd_cur.rowcount = 0
+    conn.execute = AsyncMock(return_value=upd_cur)
+    conn.commit = AsyncMock()
+
+    with patch("bot.jobs.asyncio.sleep", AsyncMock()):
+        res = await _try_keep_to_post_via_ipc(
+            db, conn, last_fwd_id=500, bot_id=12345, skip_ids={505, 501}, claim_timeout=0.0, total_timeout=5.0
+        )
+
+    assert res is not None
+    assert res["forwarded_count"] == 2
+    db.create_userbot_request.assert_awaited_once_with(conn, "0", "KEEP_TO_POST:500:12345:501,505")
+
+
+@pytest.mark.asyncio
+async def test_try_keep_to_post_via_ipc_defaults_raised():
+    import inspect
+    from bot.jobs import _try_keep_to_post_via_ipc
+
+    sig = inspect.signature(_try_keep_to_post_via_ipc)
+    assert sig.parameters["claim_timeout"].default >= 20.0
+    assert sig.parameters["total_timeout"].default >= 240.0
+
+
+@pytest.mark.asyncio
+async def test_execute_keep_to_post_persists_and_clears_undeleted_fwd_ids():
+    """Pesan terforward yg gagal dihapus saat ada failed_id lebih kecil disimpan ke keep_undeleted_fwd_ids lalu dilewati kloter berikutnya."""
+    import json
+
+    settings_store = {"keep_last_fwd_id": "100", "keep_last_report_ts": "1000", "keep_undeleted_fwd_ids": ""}
+
+    db = AsyncMock()
+
+    async def fake_get(_, key, default=""):
+        return settings_store.get(key, default)
+
+    async def fake_set(_, key, val):
+        settings_store[key] = val
+
+    db.get_setting.side_effect = fake_get
+    db.set_setting.side_effect = fake_set
+    db.get_pfp_kloter_stats.return_value = {"total_commands": 1, "total_posts": 2}
+    conn = MagicMock()
+
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+    bot.delete_messages = AsyncMock(side_effect=RuntimeError("Bot API delete failed"))
+
+    # Kloter 1: msg 101 gagal, msg 102 terforward tapi gagal dihapus -> safe_last_fwd_id tetap 100, 102 disimpan
+    ipc_round1 = {
+        "scanned_count": 2,
+        "scan_end_ts": 2000.0,
+        "forwarded_count": 1,
+        "deleted_count": 0,
+        "safe_last_fwd_id": 100,
+        "undeleted_ids": [102],
+    }
+    # Kloter 2: 101 berhasil & terhapus, 102 dilewati (skip_ids={102}) -> safe_last_fwd_id=101, 102 tetap dijaga
+    ipc_round2 = {
+        "scanned_count": 1,
+        "scan_end_ts": 3000.0,
+        "forwarded_count": 1,
+        "deleted_count": 1,
+        "safe_last_fwd_id": 101,
+        "undeleted_ids": [],
+    }
+    # Kloter 3: anggap 102 sudah dihapus manual dan 103 berhasil -> safe_last_fwd_id=103 -> guard dibersihkan
+    ipc_round3 = {
+        "scanned_count": 1,
+        "scan_end_ts": 4000.0,
+        "forwarded_count": 1,
+        "deleted_count": 1,
+        "safe_last_fwd_id": 103,
+        "undeleted_ids": [],
+    }
+
+    ipc_mock = AsyncMock(side_effect=[ipc_round1, ipc_round2, ipc_round3])
+    with patch("bot.settings.KEEP_CH_ID", -100111), \
+         patch("bot.settings.POST_CH_ID", -100222), \
+         patch("bot.settings.API_ID", 123), \
+         patch("bot.settings.API_HASH", "abc"), \
+         patch("bot.settings.BOT_TOKEN", "999:tok"), \
+         patch.dict("os.environ", {"USERBOT_SESSION": ""}, clear=False), \
+         patch("bot.jobs._try_keep_to_post_via_ipc", ipc_mock):
+        fwd1, err1 = await execute_keep_to_post(bot, db, conn, is_manual=True, triggered_by=999888)
+        assert err1 is None and fwd1 == 1
+        assert json.loads(settings_store["keep_undeleted_fwd_ids"]) == [102]
+
+        fwd2, err2 = await execute_keep_to_post(bot, db, conn, is_manual=True, triggered_by=999888)
+        assert err2 is None and fwd2 == 1
+        assert ipc_mock.await_args_list[1].kwargs["skip_ids"] == {102}
+        assert json.loads(settings_store["keep_undeleted_fwd_ids"]) == [102]
+
+        fwd3, err3 = await execute_keep_to_post(bot, db, conn, is_manual=True, triggered_by=999888)
+        assert err3 is None and fwd3 == 1
+        assert settings_store["keep_undeleted_fwd_ids"] == ""
+
+
+@pytest.mark.asyncio
+async def test_checker_keep_to_post_parses_optional_skip_ids():
+    import json
+    import checker
+
+    conn = MagicMock()
+    row = {
+        "id": 9,
+        "chat_id": "0",
+        "action": "KEEP_TO_POST:500:12345:502,505",
+        "status": "PENDING",
+        "created_at": time.time(),
+    }
+    cur_select = MagicMock()
+    cur_select.fetchall = AsyncMock(return_value=[row])
+    cur_claim = MagicMock()
+    cur_claim.rowcount = 1
+    conn.execute = AsyncMock(side_effect=[cur_select, cur_claim, MagicMock()])
+    conn.commit = AsyncMock()
+
+    run_mock = AsyncMock(return_value={"forwarded_count": 1, "deleted_count": 1, "scanned_count": 1, "safe_last_fwd_id": 506, "undeleted_ids": []})
+    with patch.object(checker, "KEEP_CH_ID", -100111), \
+         patch.object(checker, "POST_CH_ID", -100222), \
+         patch("bot.jobs.run_keep_forward_with_client", run_mock):
+        count = await checker.process_userbot_requests(conn)
+
+    assert count == 1
+    assert run_mock.await_args.kwargs["last_fwd_id"] == 500
+    assert run_mock.await_args.kwargs["bot_id"] == 12345
+    assert run_mock.await_args.kwargs["skip_ids"] == {502, 505}
+    done_args = conn.execute.await_args_list[2][0]
+    assert "DONE" in done_args[0]
+    assert json.loads(done_args[1][0])["forwarded_count"] == 1

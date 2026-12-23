@@ -274,11 +274,18 @@ async def process_userbot_requests(conn):
                     )
                     await conn.commit()
             elif action.startswith("KEEP_TO_POST"):
-                # format: KEEP_TO_POST:<last_fwd_id>:<bot_id>
+                # format: KEEP_TO_POST:<last_fwd_id>:<bot_id>[:<skip_id1,skip_id2,...>]
                 try:
-                    parts = action.split(":")
+                    parts = action.split(":", 3)
                     last_fwd_id = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
                     bot_id = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() and int(parts[2]) > 0 else None
+                    skip_ids = None
+                    if len(parts) > 3 and parts[3].strip():
+                        skip_ids = {
+                            int(x.strip())
+                            for x in parts[3].split(",")
+                            if x.strip().isdigit()
+                        }
                     if not bot_id and BOT_TOKEN and ":" in BOT_TOKEN:
                         bot_id = int(BOT_TOKEN.split(":")[0])
                     target_keep = KEEP_CH_ID or int(os.getenv("KEEP_CH_ID", "0") or 0)
@@ -293,6 +300,7 @@ async def process_userbot_requests(conn):
                         post_ch_id=target_post,
                         bot_id=bot_id,
                         last_fwd_id=last_fwd_id,
+                        skip_ids=skip_ids,
                     )
                     await conn.execute(
                         "UPDATE userbot_requests SET status = 'DONE', result = ?, updated_at = ? WHERE id = ?",
@@ -397,6 +405,7 @@ async def process_userbot_requests(conn):
 async def process_pending_links():
     db = Database()
     conn = await db.connect()
+    promo_backoff_until = 0.0
     
     while True:
         pending_count = 0
@@ -404,6 +413,14 @@ async def process_pending_links():
         try:
             # Prioritaskan userbot requests terlebih dahulu agar respons perintah interaktif (seperti /pfp) cepat
             userbot_count = await process_userbot_requests(conn)
+
+            # Tunda verifikasi promo bila sedang dalam masa FloodWait agar tidak memblokir antrean IPC
+            if time.monotonic() < promo_backoff_until:
+                if userbot_count > 0:
+                    await asyncio.sleep(1)
+                else:
+                    await asyncio.sleep(3.5)
+                continue
 
             # Get pending verifications
             cur = await conn.execute("SELECT * FROM promo_verifications WHERE status = 'PENDING'")
@@ -553,10 +570,12 @@ async def process_pending_links():
                             )
                         
                     except errors.FloodWait as e:
-                        log.warning(f"FloodWait: sleeping for {e.value} seconds")
+                        wait_s = max(1.0, float(getattr(e, "value", 5) or 5))
+                        log.warning(f"FloodWait {promo_type}: backoff promo queue {wait_s}s (IPC tetap aktif)")
                         await conn.execute("UPDATE promo_verifications SET status = 'PENDING' WHERE id = ? AND status = 'PROCESSING'", (req_id,))
                         await conn.commit()
-                        await asyncio.sleep(e.value)
+                        promo_backoff_until = max(promo_backoff_until, time.monotonic() + wait_s)
+                        break
                     except Exception as e:
                         log.error(f"Error reading story {link}: {e}")
                         await conn.execute("UPDATE promo_verifications SET status = 'ERROR' WHERE id = ?", (req_id,))
@@ -671,10 +690,12 @@ async def process_pending_links():
                             )
                         
                     except errors.FloodWait as e:
-                        log.warning(f"FloodWait: sleeping for {e.value} seconds")
+                        wait_s = max(1.0, float(getattr(e, "value", 5) or 5))
+                        log.warning(f"FloodWait {promo_type}: backoff promo queue {wait_s}s (IPC tetap aktif)")
                         await conn.execute("UPDATE promo_verifications SET status = 'PENDING' WHERE id = ? AND status = 'PROCESSING'", (req_id,))
                         await conn.commit()
-                        await asyncio.sleep(e.value)
+                        promo_backoff_until = max(promo_backoff_until, time.monotonic() + wait_s)
+                        break
                     except Exception as e:
                         log.error(f"Error reading message {link}: {e}")
                         await conn.execute("UPDATE promo_verifications SET status = 'ERROR' WHERE id = ?", (req_id,))
